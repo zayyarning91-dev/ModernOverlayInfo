@@ -113,6 +113,7 @@ final class DebugLog {
             java.util.regex.Pattern.compile(
                     "(?i)(x-api-key|api[_-]?key|access[_-]?token"
                     + "|refresh[_-]?token|auth[_-]?token|token|apikey"
+                    + "|bc_weatherapi_key|bc_owm_key|appid|key"
                     + "|authorization|password|secret)"
                     + "(\\s*[:=]\\s*)([^\\s&,;]+)");
     private static final java.util.regex.Pattern P_URL_QUERY =

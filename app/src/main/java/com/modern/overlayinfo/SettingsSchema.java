@@ -225,6 +225,10 @@ final class SettingsSchema {
         t.add(integer("bc_pos_x_dp", -200, 200));
         t.add(integer("bc_pos_y_dp", -24, 200));
         t.add(integer("bc_offline_icon_dp", 12, 64));
+        // Weather provider choice exports; bc_weatherapi_key /
+        // bc_owm_key are deliberately absent (like lyrics keys):
+        // they never export and never import.
+        t.add(str("bc_weather_provider", 16));
         return t;
     }
 

@@ -601,13 +601,13 @@ public class DebugTests {
         ok("gate both off hidden",!Store.preciseAvailable(false,true,false,true));
         ok("gate on not granted",!Store.preciseAvailable(true,false,true,false));
         // Changelog: latest first, current version present.
-        eq("changelog latest",Changelog.latestVersion(),"v1.10.23-stable");
+        eq("changelog latest",Changelog.latestVersion(),"v1.10.24-stable");
         ok("changelog has 1.6.7",Changelog.hasVersion("1.6.7-beta"));
         ok("changelog has 1.6.6",Changelog.hasVersion("1.6.6-beta"));
         ok("changelog has 1.6.5",Changelog.hasVersion("v1.6.5-beta"));
         ok("changelog has 1.6.4",Changelog.hasVersion("v1.6.4-beta"));
         ok("changelog newest first",Changelog.entries().get(0).version
-            .equals("v1.10.23-stable") && Changelog.entries().size()>=5);
+            .equals("v1.10.24-stable") && Changelog.entries().size()>=5);
         // Notification: short collapsed, separate expanded lines, honest.
         NotificationText.Result nr=NotificationText.charging(96,"AC",
             "PD PPS 8.67V 1.24A \u00b7 11W","8.67V-1.24A \u00b7 11W",
@@ -825,7 +825,7 @@ public class DebugTests {
             &&Changelog.hasVersion("1.9.3-stable")
             &&Changelog.hasVersion("1.9.2-stable")
             &&Changelog.hasVersion("1.9.1-beta")
-            &&Changelog.latestVersion().equals("v1.10.23-stable"));
+            &&Changelog.latestVersion().equals("v1.10.24-stable"));
         try {
             String sess=new String(java.nio.file.Files.readAllBytes(
                 java.nio.file.Paths.get("app/src/main/java/com/modern/overlayinfo/Sessions.java")),"UTF-8");
@@ -2690,7 +2690,7 @@ public class DebugTests {
                     .contains("CLOCK_TICK"));
             ok("r8 opt-in",build6.contains("MOI_R8")
                 &&build6.contains("proguard-rules.pro"));
-            ok("version code 95",build6.contains("VERSION_CODE=95"));
+            ok("version code 96",build6.contains("VERSION_CODE=96"));
         } catch (Exception e) { ok("phase6 source readable",false); }
 
         // ---- v1.9.1: compact pill / switch tap / memory trim ----
@@ -2769,10 +2769,10 @@ public class DebugTests {
                     main192.contains("lyricsMasterListener")
                     &&main192.contains("registerOnSharedPreferenceChangeListener")
                     &&main192.contains("refreshLyricsMasterRow"));
-                ok("stable naming",build192.contains("VERSION_NAME=1.10.23-stable")
-                    &&build192.contains("VERSION_CODE=95")
+                ok("stable naming",build192.contains("VERSION_NAME=1.10.24-stable")
+                    &&build192.contains("VERSION_CODE=96")
                     &&build192.contains("ModernOverlayInfo-stable.apk")
-                    &&Changelog.CURRENT_VERSION.equals("1.10.23-stable"));
+                    &&Changelog.CURRENT_VERSION.equals("1.10.24-stable"));
             } catch (Exception e) { ok("v192 source readable",false); }
         }
         // ---- v1.9.3-stable: Overlay switch/QS both-way sync ----
@@ -3002,11 +3002,108 @@ public class DebugTests {
                 &&Broadcast.formatConditions(all,
                   "{\"current\":{\"temperature_2m\":30,\"rain\":0,\"precipitation\":0,\"weather_code\":61}}","")
                   .contains("No rain"));
-            ok("bc rain mm positive",Broadcast.isRaining(61.0,0.1,0.0)
-                &&Broadcast.isRaining(1.0,0.0,0.2));
+            ok("bc rain mm trace noise no rain",
+                !Broadcast.isRaining(55.0,0.02,0.02)
+                &&!Broadcast.isRaining(53.0,0.08,0.08)
+                &&!Broadcast.isRaining(61.0,0.1,0.0)
+                &&!Broadcast.isRaining(1.0,0.0,0.2));
+            ok("bc rain mm meaningful",Broadcast.isRaining(61.0,0.25,0.0)
+                &&Broadcast.isRaining(1.0,0.0,0.4)
+                &&Broadcast.isRaining(61.0,2.0,2.0));
             ok("bc rain code only mm missing",Broadcast.isRaining(61.0,null,null)
                 &&!Broadcast.isRaining(1.0,null,null)
                 &&!Broadcast.isRaining(null,null,null));
+            // Weather providers (v1.10.24).
+            String wapi="{\"location\":{\"name\":\"Senai\"},\"current\":{"
+                +"\"temp_c\":31.0,\"feelslike_c\":36.2,\"humidity\":78,"
+                +"\"wind_kph\":11.2,\"precip_mm\":0.6,\"uv\":7.0,"
+                +"\"condition\":{\"text\":\"Light rain\",\"code\":1183},"
+                +"\"air_quality\":{\"pm2_5\":18.0,\"us-epa-index\":2}}}";
+            java.util.Map<String,String> wp=WeatherProviders.weatherApiParts(wapi);
+            eq("wapi rain",wp.get("rain"),"Light rain");
+            eq("wapi temp",wp.get("temp"),"31\u00B0C");
+            eq("wapi feels",wp.get("feels"),"Feels 36\u00B0C");
+            eq("wapi humidity",wp.get("humidity"),"Humidity 78%");
+            eq("wapi wind",wp.get("wind"),"Wind 11 km/h");
+            eq("wapi uv",wp.get("uv"),"UV 7 High");
+            ok("wapi aqi from pm25",wp.get("aqi").startsWith("AQI 63"));
+            String wapiDry="{\"current\":{\"temp_c\":30,\"precip_mm\":0,"
+                +"\"condition\":{\"text\":\"Patchy rain possible\",\"code\":1063}}}";
+            eq("wapi possible is no rain",
+                WeatherProviders.weatherApiParts(wapiDry).get("rain"),"No rain");
+            String wapiTrace="{\"current\":{\"temp_c\":30,\"precip_mm\":0.05,"
+                +"\"condition\":{\"text\":\"Light drizzle\",\"code\":1153}}}";
+            ok("wapi trace precip with rain cond rains",
+                !"No rain".equals(WeatherProviders.weatherApiParts(wapiTrace).get("rain")));
+            String wapiZero="{\"current\":{\"temp_c\":30,\"precip_mm\":0,"
+                +"\"condition\":{\"text\":\"Light rain\",\"code\":1183}}}";
+            eq("wapi rain cond 0mm no rain",
+                WeatherProviders.weatherApiParts(wapiZero).get("rain"),"No rain");
+            ok("wapi error payload no parts",
+                WeatherProviders.weatherApiParts(
+                    "{\"error\":{\"code\":2006,\"message\":\"bad key\"}}").isEmpty()
+                &&WeatherProviders.weatherApiParts("").isEmpty()
+                &&WeatherProviders.weatherApiParts("{}").isEmpty());
+            String wapiEpa="{\"current\":{\"temp_c\":30,\"precip_mm\":0,"
+                +"\"condition\":{\"text\":\"Sunny\",\"code\":1000},"
+                +"\"air_quality\":{\"us-epa-index\":3}}}";
+            eq("wapi aqi epa word no fake number",
+                WeatherProviders.weatherApiParts(wapiEpa).get("aqi"),
+                "AQI Unhealthy for sensitive");
+            String owm="{\"weather\":[{\"id\":501,\"description\":\"moderate rain\"}],"
+                +"\"main\":{\"temp\":29.4,\"feels_like\":34.1,\"humidity\":84},"
+                +"\"wind\":{\"speed\":3.0},\"rain\":{\"1h\":1.2}}";
+            java.util.Map<String,String> op=WeatherProviders.owmParts(owm,"");
+            eq("owm rain",op.get("rain"),"Moderate rain");
+            eq("owm temp",op.get("temp"),"29\u00B0C");
+            eq("owm wind ms to kmh",op.get("wind"),"Wind 11 km/h");
+            ok("owm no uv/aqi invented",!op.containsKey("uv")
+                &&!op.containsKey("aqi"));
+            String owmAq="{\"list\":[{\"main\":{\"aqi\":2},"
+                +"\"components\":{\"pm2_5\":9.0}}]}";
+            ok("owm aqi from pm25",
+                WeatherProviders.owmParts(owm,owmAq).get("aqi").startsWith("AQI 38"));
+            String owmDry="{\"weather\":[{\"id\":500,\"description\":\"light rain\"}],"
+                +"\"main\":{\"temp\":30},\"rain\":{\"1h\":0}}";
+            eq("owm rain id 0mm no rain",
+                WeatherProviders.owmParts(owmDry,"").get("rain"),"No rain");
+            ok("owm error payload no parts",
+                WeatherProviders.owmParts("{\"cod\":401,\"message\":\"bad\"}","").isEmpty()
+                &&WeatherProviders.owmParts("","").isEmpty());
+            eq("provider auto both keys",
+                WeatherProviders.providerOrder("auto",true,true).toString(),
+                "[weatherapi, openweathermap, openmeteo]");
+            eq("provider auto skips missing keys",
+                WeatherProviders.providerOrder("auto",false,false).toString(),
+                "[openmeteo]");
+            eq("provider auto owm only",
+                WeatherProviders.providerOrder("auto",false,true).toString(),
+                "[openweathermap, openmeteo]");
+            eq("provider explicit alone",
+                WeatherProviders.providerOrder("weatherapi",true,true).toString(),
+                "[weatherapi]");
+            ok("provider explicit no key empty",
+                WeatherProviders.providerOrder("openweathermap",true,false).isEmpty());
+            eq("provider unknown is auto",
+                WeatherProviders.providerOrder("bogus",false,false).toString(),
+                "[openmeteo]");
+            String red=WeatherProviders.redactUrl(
+                "https://api.weatherapi.com/v1/current.json?key=SECRET123&q=1,2");
+            ok("redact weatherapi key",!red.contains("SECRET123")
+                &&red.contains("key=[redacted]"));
+            String red2=WeatherProviders.redactUrl(
+                "https://api.openweathermap.org/data/2.5/weather?lat=1&appid=SECRET456&units=metric");
+            ok("redact owm appid",!red2.contains("SECRET456")
+                &&red2.contains("appid=[redacted]"));
+            ok("debuglog redacts key appid",
+                !DebugLog.redactSecrets("GET x?key=SECRET123&appid=SECRET456")
+                    .contains("SECRET"));
+            ok("weather keys never exportable",
+                !SettingsSchema.BY_KEY.containsKey("bc_weatherapi_key")
+                &&!SettingsSchema.BY_KEY.containsKey("bc_owm_key")
+                &&SettingsSchema.BY_KEY.containsKey("bc_weather_provider"));
+            eq("pm25 aqi breakpoints",WeatherProviders.pm25ToUsAqi(12.0),50);
+            eq("pm25 aqi missing",WeatherProviders.pm25ToUsAqi(null),-1);
             // Holidays: DAY ITSELF ONLY (v1.10.3), no countdown.
             java.util.Calendar cal=java.util.Calendar.getInstance();
             cal.clear(); cal.set(2026,11,28,12,0); // 28 Dec 2026
@@ -3270,7 +3367,11 @@ public class DebugTests {
                     &&bc.contains("// OFF = zero fetch work, no migrate"));
                 ok("bc current only endpoints",bc.contains("current=temperature_2m")
                     &&bc.contains("air-quality")&&!bc.contains("hourly=")&&!bc.contains("daily="));
-                ok("bc no api key",!bc.toLowerCase().contains("api_key")&&!bc.contains("appid"));
+                ok("bc weather provider endpoints",bc.contains("api.weatherapi.com/v1/current.json")
+                    &&bc.contains("api.openweathermap.org")
+                    &&bc.contains("/data/2.5/weather")
+                    &&bc.contains("bc_weatherapi_key")&&bc.contains("bc_owm_key")
+                    &&bc.contains("conditions fetch ok provider="));
                 ok("bc banner yields lyrics",svc.contains("lyricWindowVisible()")
                     &&svc.contains("Broadcast.shouldShow"));
                 ok("bc rotate animations",svc.contains("broadcastRotate")

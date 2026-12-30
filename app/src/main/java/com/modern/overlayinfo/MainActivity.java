@@ -4863,6 +4863,32 @@ public class MainActivity extends Activity {
                             });
                 });
         cond.addView(wxRow[0]);
+        // Weather provider (v1.10.24): Auto tries the user's own
+        // WeatherAPI/OpenWeatherMap keys, Open-Meteo no-key last.
+        cond.addView(broadcastChoiceRow("spark", "Weather provider",
+                () -> WeatherProviders.LABELS[WeatherProviders
+                        .indexOf(Broadcast.weatherProvider(store))],
+                () -> WeatherProviders.LABELS.clone(),
+                () -> WeatherProviders.indexOf(
+                        Broadcast.weatherProvider(store)),
+                w -> {
+                    store.putStr("bc_weather_provider",
+                            WeatherProviders.IDS[w]);
+                    store.putLong("bc_conditions_at", 0);
+                    Broadcast.refreshWeatherAsync(this, store, null);
+                }, null));
+        cond.addView(accessRow("tag", "WeatherAPI.com key",
+                Broadcast.weatherApiKey(store).isEmpty()
+                        ? "No key set \u00B7 tap to add"
+                        : "Key set \u2713 \u00B7 tap to change",
+                v -> weatherKeyDialog("WeatherAPI.com",
+                        "bc_weatherapi_key")));
+        cond.addView(accessRow("tag", "OpenWeatherMap key",
+                Broadcast.owmKey(store).isEmpty()
+                        ? "No key set \u00B7 tap to add"
+                        : "Key set \u2713 \u00B7 tap to change",
+                v -> weatherKeyDialog("OpenWeatherMap",
+                        "bc_owm_key")));
         cond.addView(broadcastSwitch("temp", "Temperature", null,
                 "bc_cond_temp", true));
         cond.addView(broadcastSwitch("temp", "Feels like", null,
@@ -5578,6 +5604,43 @@ public class MainActivity extends Activity {
         row.addView(sw);
         attachProviderDrag(list, row, handle);
         return row;
+    }
+    /** Weather provider key entry (v1.10.24): same rules as lyrics
+     *  keys -- never prefill/show the saved secret, empty Save keeps
+     *  it, Clear removes it, FLAG_SECURE blocks screenshots. The
+     *  key is excluded from backup and settings export and is
+     *  never written to the debug log. */
+    void weatherKeyDialog(String providerName, String prefKey) {
+        String existing = store.getStr(prefKey, "").trim();
+        EditText input = new EditText(this);
+        input.setHint(existing.isEmpty() ? "API key"
+                : "Enter new key to replace");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(providerName + " key")
+                .setMessage(Lyrics.maskedKeyState(existing)
+                        + " \u00B7 Stored only on this phone, excluded "
+                        + "from backup and settings export.")
+                .setView(input)
+                .setPositiveButton("Save", (d, w) -> {
+                    store.putStr(prefKey, Lyrics.resolveKeySave(
+                            existing, input.getText().toString()));
+                    store.putLong("bc_conditions_at", 0);
+                    Broadcast.refreshWeatherAsync(this, store, null);
+                    showSubPage("broadcast");
+                })
+                .setNeutralButton("Clear", (d, w) -> {
+                    store.putStr(prefKey, "");
+                    store.putLong("bc_conditions_at", 0);
+                    Broadcast.refreshWeatherAsync(this, store, null);
+                    showSubPage("broadcast");
+                })
+                .setNegativeButton("Cancel", null).create();
+        if (dialog.getWindow() != null)
+            dialog.getWindow().addFlags(
+                    WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
     }
     void lyricsKeyDialog(Lyrics.Provider prov) {
         // Phase 3: never prefill/show the saved secret; show only

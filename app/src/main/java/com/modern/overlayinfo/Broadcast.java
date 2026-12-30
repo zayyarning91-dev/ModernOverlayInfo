@@ -474,6 +474,20 @@ final class Broadcast {
     static boolean conditionOn(Store s, String kind) {
         return s.getBool("bc_cond_" + kind, true);
     }
+    /** Weather provider selection (v1.10.24). Keys live only in
+     *  prefs (whole prefs file excluded from backup), are absent
+     *  from SettingsSchema so they never export/import, and are
+     *  never logged -- only the provider name is. */
+    static String weatherProvider(Store s) {
+        return WeatherProviders.normalize(
+                s.getStr("bc_weather_provider", WeatherProviders.AUTO));
+    }
+    static String weatherApiKey(Store s) {
+        return s.getStr("bc_weatherapi_key", "").trim();
+    }
+    static String owmKey(Store s) {
+        return s.getStr("bc_owm_key", "").trim();
+    }
     static int durationSec(Store s) {
         int d = s.getInt("bc_duration", 8);
         for (int v : DURATIONS) if (v == d) return d;
@@ -1249,10 +1263,88 @@ final class Broadcast {
         return force || now - s.getLong(key, 0) >= min * 60000L;
     }
 
-    // ---------- current conditions (Open-Meteo, current only) ----------
+    // ---------- current conditions (current only, never forecast) --
+    /** Provider that produced the last successful fetch, for the
+     *  "conditions fetch ok provider=..." log line (name only). */
+    private static volatile String lastConditionsProvider = "";
+    static String lastConditionsProvider() {
+        return lastConditionsProvider;
+    }
+    /** Try providers in order (Auto: WeatherAPI -> OpenWeatherMap
+     *  -> Open-Meteo, skipping missing keys). First non-empty
+     *  structured result wins; explicit provider = that one only. */
     static String fetchConditions(Store s) {
         String lat = s.getStr("bc_lat", ""), lon = s.getStr("bc_lon", "");
         if (lat.isEmpty() || lon.isEmpty()) return "";
+        java.util.List<String> order = WeatherProviders.providerOrder(
+                weatherProvider(s), !weatherApiKey(s).isEmpty(),
+                !owmKey(s).isEmpty());
+        if (order.isEmpty())
+            DebugLog.log("BROADCAST", "conditions fetch EMPTY "
+                    + "provider=" + weatherProvider(s)
+                    + " (no API key set)");
+        for (String provider : order) {
+            String text;
+            try {
+                text = fetchConditionsFrom(s, provider, lat, lon);
+            } catch (Throwable t) {
+                // Never log the exception message here: it could
+                // carry the request URL with the user's key.
+                DebugLog.log("BROADCAST", "conditions fetch EMPTY "
+                        + "provider=" + provider + " ("
+                        + t.getClass().getSimpleName() + ")");
+                text = "";
+            }
+            if (!text.isEmpty()) {
+                lastConditionsProvider = provider;
+                return text;
+            }
+            if (order.size() > 1)
+                DebugLog.log("BROADCAST", "conditions fetch EMPTY "
+                        + "provider=" + provider + ", trying next");
+        }
+        return "";
+    }
+    private static String fetchConditionsFrom(Store s, String provider,
+                                              String lat, String lon)
+            throws Exception {
+        if (WeatherProviders.WEATHERAPI.equals(provider)) {
+            // AQI data requested only when the AQI toggle is on.
+            String url = "https://api.weatherapi.com/v1/current.json?key="
+                    + URLEncoder.encode(weatherApiKey(s), "UTF-8")
+                    + "&q=" + lat + "," + lon
+                    + "&aqi=" + (conditionOn(s, "aqi") ? "yes" : "no");
+            String json = httpGet(url);
+            java.util.LinkedHashMap<String, String> parts =
+                    WeatherProviders.weatherApiParts(json);
+            DebugLog.log("BROADCAST", "conditions raw provider=weatherapi"
+                    + " parts=" + parts.keySet());
+            return encodeConditionParts(parts);
+        }
+        if (WeatherProviders.OPENWEATHERMAP.equals(provider)) {
+            String key = URLEncoder.encode(owmKey(s), "UTF-8");
+            String json = httpGet("https://api.openweathermap.org"
+                    + "/data/2.5/weather?lat=" + lat + "&lon=" + lon
+                    + "&appid=" + key + "&units=metric");
+            if (json == null || json.isEmpty()) return "";
+            // Air pollution only when AQI shown; UV omitted (not
+            // in the free endpoint) -- never invented.
+            String aq = conditionOn(s, "aqi")
+                    ? httpGet("https://api.openweathermap.org"
+                    + "/data/2.5/air_pollution?lat=" + lat
+                    + "&lon=" + lon + "&appid=" + key) : "";
+            java.util.LinkedHashMap<String, String> parts =
+                    WeatherProviders.owmParts(json, aq);
+            DebugLog.log("BROADCAST",
+                    "conditions raw provider=openweathermap"
+                    + " parts=" + parts.keySet());
+            return encodeConditionParts(parts);
+        }
+        return fetchConditionsOpenMeteo(s, lat, lon);
+    }
+    private static String fetchConditionsOpenMeteo(Store s,
+                                                   String lat,
+                                                   String lon) {
         String wx = httpGet("https://api.open-meteo.com/v1/forecast?latitude="
                 + lat + "&longitude=" + lon
                 + "&current=temperature_2m,relative_humidity_2m,"
@@ -1420,14 +1512,15 @@ final class Broadcast {
     /** Pure: raining NOW requires actual water. Open-Meteo's
      *  weather_code is a model classification that can say rain
      *  (61/63/80...) while rain/precipitation mm are exactly 0
-     *  -- user saw "Light rain" with no rain falling. When mm
-     *  fields are present, mm>0 decides; the code alone only
-     *  counts when both mm fields are missing. */
+     *  -- user saw "Light rain" with no rain falling, then
+     *  "Dense drizzle" from trace model noise (0.02-0.08mm).
+     *  When mm fields are present, >=0.25mm decides; the code
+     *  alone only counts when both mm fields are missing. */
     static boolean isRaining(Double code, Double rainMm,
                              Double precipMm) {
         if (rainMm != null || precipMm != null)
-            return (rainMm != null && rainMm > 0)
-                    || (precipMm != null && precipMm > 0);
+            return (rainMm != null && rainMm >= 0.25)
+                    || (precipMm != null && precipMm >= 0.25);
         return code != null && isRainCode(code.intValue());
     }
     static boolean isRainCode(int c) {
@@ -1744,7 +1837,8 @@ final class Broadcast {
         s.putLong("bc_conditions_at", nowMs);
         s.putBool("bc_wx_offline", false);
         lastConditionsSkip = "";
-        DebugLog.log("BROADCAST", "conditions fetch ok");
+        DebugLog.log("BROADCAST", "conditions fetch ok provider="
+                + lastConditionsProvider);
         return 1;
     }
     /** Manual weather update (Settings row): bypasses every

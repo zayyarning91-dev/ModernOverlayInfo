@@ -9,8 +9,8 @@ import java.util.List;
 final class Changelog {
     /** Single version constant (manual build has no BuildConfig):
      *  build.sh VERSION_NAME must match this; the HTTP User-Agent
-     *  and Settings version derive from the same release. build.sh VERSION_CODE 95. */
-    static final String CURRENT_VERSION = "1.10.23-stable";
+     *  and Settings version derive from the same release. build.sh VERSION_CODE 96. */
+    static final String CURRENT_VERSION = "1.10.24-stable";
     static final class Entry {
         final String version;
         final String[] changes;
@@ -21,6 +21,9 @@ final class Changelog {
 
     static final Entry[] ENTRIES = {
         new Entry("v" + CURRENT_VERSION,
+            "Weather providers: Current Conditions can now use your own WeatherAPI.com or OpenWeatherMap key (Broadcast Feed > Current conditions), with Auto trying WeatherAPI, then OpenWeatherMap, then the no-key Open-Meteo fallback. Keys are masked, stored only on this phone, excluded from backup/settings export, and never written to the debug log",
+            "Open-Meteo rain noise fix: trace model drizzle (under 0.25mm) no longer shows Drizzle/Dense drizzle when nothing is falling; rain needs at least 0.25mm when mm data is present"),
+        new Entry("v1.10.23-stable",
             "Network label state machine: threshold is now 30KB/s -- hidden waits 3s, samples a true 1-second speed, shows immediately at/above 30KB/s; while shown it checks every 1s and hides immediately below 30KB/s with its hide animation (also in background), no hide debounce",
             "Network measurement is always a true 1-second delta from its own snapshots, so the mode tick can no longer average or disturb it"),
         new Entry("v1.10.22-stable",
