@@ -108,9 +108,12 @@ final class OutlineTextView extends TextView {
         // frozen while text rolls, owner v1.10.7). Skip fx
         // passes while rolling; the fill (emoji included)
         // rolls as one, with its shadow layer.
-        boolean marquee = getEllipsize()
+        boolean marquee = (getEllipsize()
                 == android.text.TextUtils.TruncateAt.MARQUEE
-                && isSelected();
+                && isSelected())
+                // v1.10.20 manual background roll: scrolled by
+                // scrollTo at 15fps; fx passes would stay stuck.
+                || getScrollX() != 0;
         if (!marquee && layout != null && layout.getLineCount() > 0
                 && ((outlineOn && outlineStrength > 0)
                     || (shadowOn && shadowStrength > 0)))

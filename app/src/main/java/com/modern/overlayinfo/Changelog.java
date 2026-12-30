@@ -9,8 +9,8 @@ import java.util.List;
 final class Changelog {
     /** Single version constant (manual build has no BuildConfig):
      *  build.sh VERSION_NAME must match this; the HTTP User-Agent
-     *  and Settings version derive from the same release. build.sh VERSION_CODE 91. */
-    static final String CURRENT_VERSION = "1.10.19-stable";
+     *  and Settings version derive from the same release. build.sh VERSION_CODE 92. */
+    static final String CURRENT_VERSION = "1.10.20-stable";
     static final class Entry {
         final String version;
         final String[] changes;
@@ -21,6 +21,8 @@ final class Changelog {
 
     static final Entry[] ENTRIES = {
         new Entry("v" + CURRENT_VERSION,
+            "Broadcast news rolling is back in background: long headlines roll at about 15fps (66ms steps) instead of sitting ellipsized, for a small CPU cost; foreground rolling stays smooth and every other background animation stays off"),
+        new Entry("v1.10.19-stable",
             "Weather rain fix: raining now requires actual rain/precipitation above 0mm when those fields are present -- a rain weather code alone no longer shows Light rain when nothing is falling (code only counts if mm data is missing)",
             "Debug log records raw rainMm/precipMm/code on every conditions fetch so a wrong rain reading can be diagnosed from the export"),
         new Entry("v1.10.18-stable",

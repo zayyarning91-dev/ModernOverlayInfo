@@ -34,6 +34,27 @@ final class BackgroundCpu {
             boolean preview) {
         return foreground || preview;
     }
+    /** Owner v1.10.20: broadcast marquee rolling stays ON in
+     *  background, but stepped manually at ~15fps (66ms)
+     *  instead of the native marquee's frame-rate redraw.
+     *  Foreground keeps the native smooth marquee (0 = native).
+     *  Every other background animation stays OFF. Pure. */
+    static final int BG_MARQUEE_FRAME_MS = 66;
+    static int marqueeFrameMs(boolean foreground) {
+        return foreground ? 0 : BG_MARQUEE_FRAME_MS;
+    }
+    /** Manual-roll offset step/loop, pure: hold at the start
+     *  for pauseFrames, roll to maxOffset, hold, then reset. */
+    static int marqueeOffset(int frame, int maxOffset,
+            int stepPx, int pauseFrames) {
+        if (maxOffset <= 0 || stepPx <= 0) return 0;
+        int rollFrames = (maxOffset + stepPx - 1) / stepPx;
+        int cycle = pauseFrames + rollFrames + pauseFrames;
+        int f = ((frame % cycle) + cycle) % cycle;
+        if (f < pauseFrames) return 0;
+        if (f >= pauseFrames + rollFrames) return maxOffset;
+        return Math.min(maxOffset, (f - pauseFrames + 1) * stepPx);
+    }
     /** Broadcast rotation delay: doubled in background with a
      *  15s floor, capped at 60s so a long rolling headline
      *  does not sit stale for minutes. */
@@ -73,7 +94,7 @@ final class BackgroundCpu {
                         foreground, gaming)
                 + " animations="
                 + (animationsAllowed(foreground, false)
-                        ? "on" : "off")
+                        ? "on" : "off+marquee15fps")
                 + " broadcastDelayFactor="
                 + (foreground ? "1x" : "2x(min15s)")
                 + " autoCheckMs=" + autoCheckDelayMs(foreground)

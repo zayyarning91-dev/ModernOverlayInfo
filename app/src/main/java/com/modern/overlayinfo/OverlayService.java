@@ -799,6 +799,46 @@ public class OverlayService extends Service {
     private boolean broadcastRotating = false;
     private boolean broadcastRolling = false;
     private String broadcastRollingText = null;
+    // v1.10.20 background marquee: manual scroll stepped at
+    // ~15fps (66ms) instead of native frame-rate marquee.
+    private boolean broadcastManualRoll = false;
+    private int broadcastRollFrame = 0;
+    private int broadcastRollMaxPx = 0;
+    private final Runnable broadcastMarqueeStep = new Runnable() {
+        @Override public void run() {
+            if (destroyed || !screenOn || chargeOnly
+                    || !broadcastManualRoll || broadcastText == null
+                    || appForeground()) {
+                broadcastManualRoll = false;
+                return;
+            }
+            broadcastRollFrame++;
+            int step = Math.max(1, Theme.dp(OverlayService.this, 2));
+            int off = BackgroundCpu.marqueeOffset(
+                    broadcastRollFrame, broadcastRollMaxPx, step, 15);
+            if (broadcastText.getScrollX() != off)
+                broadcastText.scrollTo(off, 0);
+            handler.postDelayed(this,
+                    BackgroundCpu.marqueeFrameMs(false));
+        }
+    };
+    private void stopBroadcastMarquee() {
+        broadcastManualRoll = false;
+        handler.removeCallbacks(broadcastMarqueeStep);
+        if (broadcastText != null
+                && broadcastText.getScrollX() != 0)
+            broadcastText.scrollTo(0, 0);
+    }
+    private void startBroadcastMarquee(int maxPx) {
+        broadcastRollMaxPx = Math.max(0, maxPx);
+        if (broadcastRollMaxPx <= 0) { stopBroadcastMarquee(); return; }
+        if (broadcastManualRoll) return; // already stepping
+        broadcastManualRoll = true;
+        broadcastRollFrame = 0;
+        handler.removeCallbacks(broadcastMarqueeStep);
+        handler.postDelayed(broadcastMarqueeStep,
+                BackgroundCpu.marqueeFrameMs(false));
+    }
     private int broadcastIndex = 0;
     private String broadcastFocusKind = null;
     private List<Broadcast.Item> broadcastItems = new ArrayList<>();
@@ -1068,29 +1108,51 @@ public class OverlayService extends Service {
                 ? Theme.dp(this, Broadcast.offlineIconDp(store))
                 : broadcastText.getPaint().measureText(
                         broadcastText.getText().toString());
-        // Marquee is a continuous animation: background shows
-        // the item ellipsized instead (v1.10.15 CPU policy).
-        boolean rolling = appForeground()
-                && Broadcast.needsRolling(textPx, slotW0);
+        // Rolling: foreground native smooth marquee; background
+        // manual scroll at ~15fps (owner v1.10.20, was OFF in
+        // v1.10.15 CPU policy). Other bg animations stay off.
+        boolean fg = appForeground();
+        boolean rolling = Broadcast.needsRolling(textPx, slotW0);
+        boolean manual = rolling && !fg;
         if (rolling != broadcastRolling
+                || manual != broadcastManualRoll
                 || !item.text.equals(broadcastRollingText)) {
+            boolean textChanged =
+                    !item.text.equals(broadcastRollingText);
             broadcastRolling = rolling;
             broadcastRollingText = item.text;
-            broadcastText.setEllipsize(rolling
-                    ? android.text.TextUtils.TruncateAt.MARQUEE
-                    : android.text.TextUtils.TruncateAt.END);
+            if (textChanged) broadcastRollFrame = 0;
+            broadcastText.setEllipsize(!rolling
+                    ? android.text.TextUtils.TruncateAt.END
+                    : manual ? null
+                    : android.text.TextUtils.TruncateAt.MARQUEE);
             broadcastText.setGravity(rolling
                     ? Gravity.LEFT | Gravity.CENTER_VERTICAL
                     : Gravity.CENTER);
-            if (rolling) {
-                broadcastText.setMarqueeRepeatLimit(-1);
-                // Start after the entrance animation (selected
-                // during a transform restarts/clips the roll).
-                if (broadcastAnim == null)
-                    broadcastText.setSelected(true);
-            } else {
+            if (manual) {
                 broadcastText.setSelected(false);
+                startBroadcastMarquee((int) Math.ceil(textPx)
+                        - slotW0
+                        + broadcastText.getPaddingLeft()
+                        + broadcastText.getPaddingRight());
+            } else {
+                stopBroadcastMarquee();
+                if (rolling) {
+                    broadcastText.setMarqueeRepeatLimit(-1);
+                    // Start after the entrance animation.
+                    if (broadcastAnim == null)
+                        broadcastText.setSelected(true);
+                } else {
+                    broadcastText.setSelected(false);
+                }
             }
+        } else if (manual) {
+            // Slot/text size may have changed without a state
+            // flip; keep the loop's travel distance current.
+            broadcastRollMaxPx = Math.max(0,
+                    (int) Math.ceil(textPx) - slotW0
+                    + broadcastText.getPaddingLeft()
+                    + broadcastText.getPaddingRight());
         }
         // Self-heal a stuck transition residue (alpha/transform
         // left at entrance state would make added window invisible).
@@ -1244,6 +1306,7 @@ public class OverlayService extends Service {
         a.start();
     }
     private void hideBroadcast() {
+        stopBroadcastMarquee();
         stopOfflineAnim();
         broadcastShownSig = null;
         handler.removeCallbacks(broadcastRotate);
