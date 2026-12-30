@@ -559,13 +559,13 @@ public class DebugTests {
         ok("gate both off hidden",!Store.preciseAvailable(false,true,false,true));
         ok("gate on not granted",!Store.preciseAvailable(true,false,true,false));
         // Changelog: latest first, current version present.
-        eq("changelog latest",Changelog.latestVersion(),"v1.10.16-stable");
+        eq("changelog latest",Changelog.latestVersion(),"v1.10.17-stable");
         ok("changelog has 1.6.7",Changelog.hasVersion("1.6.7-beta"));
         ok("changelog has 1.6.6",Changelog.hasVersion("1.6.6-beta"));
         ok("changelog has 1.6.5",Changelog.hasVersion("v1.6.5-beta"));
         ok("changelog has 1.6.4",Changelog.hasVersion("v1.6.4-beta"));
         ok("changelog newest first",Changelog.entries().get(0).version
-            .equals("v1.10.16-stable") && Changelog.entries().size()>=5);
+            .equals("v1.10.17-stable") && Changelog.entries().size()>=5);
         // Notification: short collapsed, separate expanded lines, honest.
         NotificationText.Result nr=NotificationText.charging(96,"AC",
             "PD PPS 8.67V 1.24A \u00b7 11W","8.67V-1.24A \u00b7 11W",
@@ -783,7 +783,7 @@ public class DebugTests {
             &&Changelog.hasVersion("1.9.3-stable")
             &&Changelog.hasVersion("1.9.2-stable")
             &&Changelog.hasVersion("1.9.1-beta")
-            &&Changelog.latestVersion().equals("v1.10.16-stable"));
+            &&Changelog.latestVersion().equals("v1.10.17-stable"));
         try {
             String sess=new String(java.nio.file.Files.readAllBytes(
                 java.nio.file.Paths.get("app/src/main/java/com/modern/overlayinfo/Sessions.java")),"UTF-8");
@@ -2648,7 +2648,7 @@ public class DebugTests {
                     .contains("CLOCK_TICK"));
             ok("r8 opt-in",build6.contains("MOI_R8")
                 &&build6.contains("proguard-rules.pro"));
-            ok("version code 88",build6.contains("VERSION_CODE=88"));
+            ok("version code 89",build6.contains("VERSION_CODE=89"));
         } catch (Exception e) { ok("phase6 source readable",false); }
 
         // ---- v1.9.1: compact pill / switch tap / memory trim ----
@@ -2727,10 +2727,10 @@ public class DebugTests {
                     main192.contains("lyricsMasterListener")
                     &&main192.contains("registerOnSharedPreferenceChangeListener")
                     &&main192.contains("refreshLyricsMasterRow"));
-                ok("stable naming",build192.contains("VERSION_NAME=1.10.16-stable")
-                    &&build192.contains("VERSION_CODE=88")
+                ok("stable naming",build192.contains("VERSION_NAME=1.10.17-stable")
+                    &&build192.contains("VERSION_CODE=89")
                     &&build192.contains("ModernOverlayInfo-stable.apk")
-                    &&Changelog.CURRENT_VERSION.equals("1.10.16-stable"));
+                    &&Changelog.CURRENT_VERSION.equals("1.10.17-stable"));
             } catch (Exception e) { ok("v192 source readable",false); }
         }
         // ---- v1.9.3-stable: Overlay switch/QS both-way sync ----

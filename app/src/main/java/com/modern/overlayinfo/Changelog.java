@@ -9,8 +9,8 @@ import java.util.List;
 final class Changelog {
     /** Single version constant (manual build has no BuildConfig):
      *  build.sh VERSION_NAME must match this; the HTTP User-Agent
-     *  and Settings version derive from the same release. build.sh VERSION_CODE 88. */
-    static final String CURRENT_VERSION = "1.10.16-stable";
+     *  and Settings version derive from the same release. build.sh VERSION_CODE 89. */
+    static final String CURRENT_VERSION = "1.10.17-stable";
     static final class Entry {
         final String version;
         final String[] changes;
@@ -21,6 +21,10 @@ final class Changelog {
 
     static final Entry[] ENTRIES = {
         new Entry("v" + CURRENT_VERSION,
+            "Lyrics CPU fix (from real-device debug log): in background the lyrics frame loop throttles from ~30fps to 160ms animated / 500ms static, unchanged frames no longer rebuild spans or call setText, and per-frame MediaSession/settings IPC is cached -- foreground karaoke stays smooth",
+            "Lyrics cache slimmed: only playback data is stored (no duplicate plain text or empty fields), with a 64KB per-entry and 256KB total cap, oldest evicted -- fixes the cache blob jumping to 366KB after a lyrics load",
+            "Overlay debug: window update logs now show alpha and flags diffs so no-op-looking updates explain themselves; geometry updates still fire only on real change"),
+        new Entry("v1.10.16-stable",
             "Code-review fixes Phase 1: disabled means zero work -- lyrics notifications only for media and only when a lyric can show, lyrics loop stops with no lyric/screen off, Broadcast OFF/conditions OFF do no location or migration work, network fetches on their own thread with holiday backoff",
             "Phase 2 security and data honesty: news links open http/https only; PD label never mixes live with max/contract (max/contract labelled as such), charger live from log marked (log) and only 30s fresh, battery watts shows --W when voltage is unknown",
             "Phase 3 performance: precise values read lock-free from a snapshot (no Shizuku IPC on the main thread), fewer allocations in hot paths, Shizuku installed state no longer stale; access-cache refresh notifies only on real change, on the main thread",
