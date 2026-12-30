@@ -59,7 +59,11 @@ final class Battery {
         if (!pluggedIn() && a > 0) a = -a;
         return a;
     }
-    double watts() { double a = amps(); return Double.isNaN(a) ? Double.NaN : volts() * a; }
+    double watts() {
+        double a = amps();
+        if (Double.isNaN(a) || voltageMv <= 0) return Double.NaN;
+        return volts() * a;
+    }
     double tempC() { return tempTenths / 10.0; }
     long chargeCounterMah() {
         return chargeCounterUah == Long.MIN_VALUE ? Long.MIN_VALUE : chargeCounterUah / 1000;
@@ -69,6 +73,7 @@ final class Battery {
             case BatteryManager.BATTERY_PLUGGED_AC: return "AC";
             case BatteryManager.BATTERY_PLUGGED_USB: return "USB";
             case BatteryManager.BATTERY_PLUGGED_WIRELESS: return "Wireless";
+            case BatteryManager.BATTERY_PLUGGED_DOCK: return "Dock";
             default: return pluggedIn() ? "AC" : "Battery";
         }
     }

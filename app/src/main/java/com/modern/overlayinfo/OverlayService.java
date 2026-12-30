@@ -916,6 +916,22 @@ public class OverlayService extends Service {
         // fixed per setting, never per item.
         return Theme.dp(this, Broadcast.slotHeightDp(store));
     }
+    /** Only http/https with a real host may be opened from an
+     *  RSS link (Phase 2 fix). Pure, testable. Returns the
+     *  trimmed link or null. */
+    static String safeWebUri(String link) {
+        if (link == null) return null;
+        String s = link.trim();
+        try {
+            java.net.URI u = new java.net.URI(s);
+            String scheme = u.getScheme();
+            if (!"https".equalsIgnoreCase(scheme)
+                    && !"http".equalsIgnoreCase(scheme)) return null;
+            String host = u.getHost();
+            if (host == null || host.isEmpty()) return null;
+            return s;
+        } catch (Exception e) { return null; }
+    }
     private void showBroadcastItem(boolean animate) {
         if (broadcastItems.isEmpty()) return;
         Broadcast.Item item = broadcastItems.get(
@@ -935,9 +951,16 @@ public class OverlayService extends Service {
                         : broadcastItems.get(Math.min(broadcastIndex,
                                 broadcastItems.size() - 1));
                 try {
-                    if (cur != null && !cur.link.isEmpty()) {
+                    String safe = cur == null ? null
+                            : safeWebUri(cur.link);
+                    if (cur != null && !cur.link.isEmpty()
+                            && safe == null) {
+                        DebugLog.log("BROADCAST",
+                                "ignored non-http(s) news link");
+                    }
+                    if (safe != null) {
                         Intent i = new Intent(Intent.ACTION_VIEW,
-                                Uri.parse(cur.link));
+                                Uri.parse(safe));
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         startActivity(i);
                     } else {

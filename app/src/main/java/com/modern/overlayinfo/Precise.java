@@ -1297,7 +1297,7 @@ final class Precise {
     }
 
     // ZTE_USB kernel log V=/C= only when the log timestamp is clearly
-    // current (<3 min old, same day). Older lines are report-only.
+    // current (<30s old, same day). Older lines are report-only.
     static double[] recentZteUsb(String text, long nowMs) {
         if (text == null) return null;
         double[] best = null;
@@ -1320,7 +1320,7 @@ final class Precise {
             lc.set(java.util.Calendar.SECOND, Integer.parseInt(mt.group(5)));
             lc.set(java.util.Calendar.MILLISECOND, 0);
             long age = nowMs - lc.getTimeInMillis();
-            if (age < -60000 || age > 180000) continue;
+            if (age < -60000 || age > 30000) continue;
             double v = scaleV(Double.parseDouble(mv.group(1)));
             double a = scaleA(Double.parseDouble(ma.group(1)));
             if (validV(v) && validA(a)) best = new double[]{v, a};
@@ -1403,6 +1403,21 @@ final class Precise {
         }
         return String.join("\n", out);
     }
+    /** Design capacity for honesty bounds (same pref/default/
+     *  clamp as Store.designMah). */
+    static int designMah() {
+        int d = 6000;
+        try {
+            if (ctxRef != null) d = ctxRef.getSharedPreferences(
+                    "modern_overlay_info", 0).getInt("design_mah", 6000);
+        } catch (Throwable ignored) {}
+        return Math.max(100, Math.min(30000, d));
+    }
+    /** Actual-full must be plausible vs design (Sessions rule). */
+    static boolean actualFullValid(double cf, int design) {
+        return design > 0 && cf > design * 0.4
+                && cf <= design * 1.15;
+    }
     private static void parsePd(Map<String, Map<String, String>> ps,
                                 Map<String, Map<String, String>> typec,
                                 String batt, String usb, String adapterDeep) {
@@ -1425,6 +1440,8 @@ final class Precise {
         String evidence = "";
         String adapterName = "", adapterId = "", adapterSrc = "";
         double pairMaxV = 0, pairMaxA = 0;
+        double contractPairV = 0, contractPairA = 0;
+        double livePairV = 0, livePairA = 0; int livePairPrio = -1;
         String battLow = batt.toLowerCase(Locale.US);
         if (battLow.contains("ac powered: true") || battLow.contains("usb powered: true")
                 || battLow.contains("wireless powered: true")) plugged = true;
@@ -1444,7 +1461,7 @@ final class Precise {
             if (batteryNode) {
                 double cf = num(m, "charge_full");
                 if (cf > 100000) cf /= 1000; // uAh -> mAh
-                if (cf > 1000 && cf < 20000) {
+                if (actualFullValid(cf, designMah())) {
                     CACHE.put("actual_full_mah", String.valueOf(Math.round(cf)));
                     if (ctxRef != null) ctxRef.getSharedPreferences("modern_overlay_info", 0)
                             .edit().putLong("actual_full_mah", Math.round(cf)).apply();
@@ -1525,6 +1542,11 @@ final class Precise {
                     "max_charging_current", "input_current_limit");
             if (cv > contractV) contractV = cv;
             if (ca > contractA) contractA = ca;
+            // Same-node contract pair only (never mix nodes).
+            if (!batteryNode && cv > 0 && ca > 0
+                    && cv * ca > contractPairV * contractPairA) {
+                contractPairV = cv; contractPairA = ca;
+            }
             if (chargerNode && !batteryNode) {
                 double mv = firstV(m, "voltage_max");
                 double ma = firstA(m, "current_max");
@@ -1542,8 +1564,12 @@ final class Precise {
                 if (v > 0 && prio > livePrio) {
                     livePrio = prio; liveV = v; liveA = a;
                 } else if (v > 0 && prio == livePrio && v > liveV) {
-                    liveV = v; if (a > 0) liveA = a;
-                } else if (liveA == 0 && a > 0 && prio >= livePrio) liveA = a;
+                    liveV = v; liveA = a;
+                }
+                // Live pair strictly from ONE node.
+                if (v > 0 && a > 0 && prio > livePairPrio) {
+                    livePairPrio = prio; livePairV = v; livePairA = a;
+                }
             }
             if ((ucsiNode || policyNode || name.contains("usb")) && !batteryNode) {
                 String vKey = "", aKey = ""; double v = 0, a = 0;
@@ -1631,20 +1657,22 @@ final class Precise {
         if (clV == 0 || clA == 0) {
             // Clearly-current fallbacks only: vendor explicit live
             // vbus/charger *_now fields, or a ZTE_USB log line whose
-            // timestamp is within 3 min of now. Old log lines and
+            // timestamp is within 30s of now (marked "(log)"). Old
+            // log lines and
             // max/contract fields never become charger_live.
             double[] vl = vendorLive(usb);
             if (vl != null) { clV = vl[0]; clA = vl[1]; clSrc = "vendor live vbus/charger fields"; }
             else {
                 double[] zl = recentZteUsb(usb, System.currentTimeMillis());
                 if (zl != null) { clV = zl[0]; clA = zl[1];
-                    clSrc = "logcat ZTE_USB (timestamp <3min old)"; }
+                    clSrc = "logcat ZTE_USB (timestamp <30s old)"; }
             }
         }
         if (clV > 0 && clA > 0) {
             CACHE.put("charger_live", Battery.trim(clV, 2) + "V-"
                     + Battery.trim(clA, 2) + "A \u00b7 "
-                    + Battery.trim(clV * clA, 0) + "W");
+                    + Battery.trim(clV * clA, 0) + "W"
+                    + (clSrc.startsWith("logcat") ? " (log)" : ""));
             chargerLiveSource = clSrc;
         } else {
             chargerLiveSource = "unavailable \u00b7 " + clWhy
@@ -1662,13 +1690,29 @@ final class Precise {
         // current_max pair). Not adapter nameplate total.
         String adapterMax = adapterMaxText(maxV, maxA);
         if (adapterMax.isEmpty()) adapterMax = adapterMaxText(pairMaxV, pairMaxA);
-        if (adapterMax.isEmpty()) adapterMax = adapterMaxText(contractV, contractA);
+        if (adapterMax.isEmpty())
+            adapterMax = adapterMaxText(contractPairV, contractPairA);
         if (!adapterMax.isEmpty()) CACHE.put("adapter_max", adapterMax);
         CACHE.put("adapter_protocol", pd ? (pps || (validV(liveV) && !isStandardPdVoltage(liveV))
                 ? "PD PPS" : "PD") : qc ? "QC" : "AC");
-        double showV = liveV > 0 ? liveV : maxV > 0 ? maxV : contractV;
-        double showA = liveA > 0 ? liveA : maxA > 0 ? maxA : contractA;
-        if (pd && validV(showV) && !isStandardPdVoltage(showV)) pps = true;
+        // Pick (V,A) from the SAME tier, never mixed: live pair,
+        // else dumpsys max pair, else same-node contract/max pair.
+        // PPS inferred from non-standard voltage ONLY when live.
+        if (pd && validV(liveV) && !isStandardPdVoltage(liveV))
+            pps = true;
+        double showV = 0, showA = 0; String tier = "";
+        if (livePairV > 0 && livePairA > 0) {
+            showV = livePairV; showA = livePairA;
+        } else if (maxV > 0 && maxA > 0) {
+            showV = maxV; showA = maxA; tier = " max";
+        } else if (contractPairV > 0 && contractPairA > 0) {
+            showV = contractPairV; showA = contractPairA;
+            tier = " contract";
+        } else if (pairMaxV > 0 && pairMaxA > 0) {
+            showV = pairMaxV; showA = pairMaxA; tier = " max";
+        } else if (liveV > 0) {
+            showV = liveV; // live voltage only, no invented amps
+        }
         if (pd) {
             pdSource = evidence + (maxV > 0 ? " · max " + Battery.trim(maxV, 2)
                     + "V/" + Battery.trim(maxA, 2) + "A (dumpsys battery)" : "");
@@ -1676,17 +1720,23 @@ final class Precise {
             if (!validV(showV)) { CACHE.put("pd_protocol", kind); return; }
             String aPart = validA(showA) ? " " + Battery.trim(showA, 2) + "A" : "";
             String wPart = validA(showA) ? " · " + Battery.trim(showV * showA, 0) + "W" : "";
-            CACHE.put("pd_protocol", kind + " " + Battery.trim(showV, 2) + "V" + aPart + wPart);
+            CACHE.put("pd_protocol", kind + tier + " "
+                    + Battery.trim(showV, 2) + "V" + aPart + wPart);
             return;
         }
-        if (validV(contractV) && validA(contractA)) {
-            // Honest charger max V/A (explicit contract/max keys only,
-            // never live voltage_now) without claiming PD/QC protocol.
+        double cmV = maxV > 0 && maxA > 0 ? maxV
+                : contractPairV > 0 ? contractPairV : pairMaxV;
+        double cmA = maxV > 0 && maxA > 0 ? maxA
+                : contractPairV > 0 ? contractPairA : pairMaxA;
+        if (validV(cmV) && validA(cmA)) {
+            // Honest charger max V/A (same-tier pair only, never
+            // live voltage_now, never cross-node maxima) without
+            // claiming PD/QC protocol.
             pdSource = (qc ? "QC/no PD evidence" : "no PD evidence")
                     + " · charger max from " + (maxV > 0 ? "dumpsys battery" : "sysfs");
-            CACHE.put("pd_protocol", "Charger max " + Battery.trim(contractV, 2) + "V "
-                    + Battery.trim(contractA, 2) + "A · "
-                    + Battery.trim(contractV * contractA, 0) + "W");
+            CACHE.put("pd_protocol", "Charger max " + Battery.trim(cmV, 2) + "V "
+                    + Battery.trim(cmA, 2) + "A · "
+                    + Battery.trim(cmV * cmA, 0) + "W");
             return;
         }
         pdSource = qc ? "QC charger, no PD evidence" : "no PD evidence in sources";

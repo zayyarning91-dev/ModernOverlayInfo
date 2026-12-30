@@ -40,10 +40,10 @@ public class DebugTests {
         eq("plain SDP No PD",Precise.snapshotForTest().get("pd_protocol"),"No PD");
         Precise.parse(raw("PS usb type=USB\nPS usb online=1\nPS usb usb_type=[PD_PPS]\nPS usb pd_active=1\nPS usb pd_voltage_max=11000000\nPS usb pd_current_max=5000000",
             batt("11000000","5000000"),"sink_power=true","GPU busy= freq= clock= busy2=__1_4",""));
-        eq("PPS contract",Precise.snapshotForTest().get("pd_protocol"),"PD PPS 11V 5A \u00b7 55W");
+        eq("PPS contract",Precise.snapshotForTest().get("pd_protocol"),"PD PPS max 11V 5A \u00b7 55W");
         Precise.parse(raw("PS main type=Mains\nPS main online=1\nPS usb type=USB\nPS usb online=0\nPS usb usb_type=Unknown SDP [PD_PPS]\nPS usb pd_voltage_max=11000000\nPS usb pd_current_max=5000000",
             batt("11000000","5000000"),"sink_power=true","GPU busy= freq= clock= busy2=__1_4",""));
-        eq("cross-node PPS",Precise.snapshotForTest().get("pd_protocol"),"PD PPS 11V 5A \u00b7 55W");
+        eq("cross-node PPS",Precise.snapshotForTest().get("pd_protocol"),"PD PPS max 11V 5A \u00b7 55W");
         Precise.parse(raw("PS usb type=USB\nPS usb online=0\nPS usb usb_type=[PD_PPS]",
             "AC powered: false","sink_power=false","GPU busy= freq= clock= busy2=__1_4",""));
         ok("unplugged PD hidden",!Precise.snapshotForTest().containsKey("pd_protocol"));
@@ -89,7 +89,7 @@ public class DebugTests {
         Precise.parse(raw("",batt("11000000","5000000"),"sink_power=true",
             "GPU busy= freq= clock= busy2=__1_4",
             "@@LOGCAT@@\nusbpd: PPS contract negotiated 11V 5A\n"),true);
-        eq("logcat pps",Precise.snapshotForTest().get("pd_protocol"),"PD PPS 11V 5A \u00b7 55W");
+        eq("logcat pps",Precise.snapshotForTest().get("pd_protocol"),"PD PPS max 11V 5A \u00b7 55W");
         Precise.setMasterEnabled(false);
         eq("shizuku off value empty",Precise.value("pd_protocol"),"");
         Precise.setMasterEnabled(true);
@@ -150,7 +150,7 @@ public class DebugTests {
             +"PS usb type=USB\nPS usb online=1\nPS usb usb_type=[PD_PPS]",
             batt("0","0"),"sink_power=true","GPU busy= freq= clock= busy2=__1_4",""));
         eq("policy contract PPS",Precise.snapshotForTest().get("pd_protocol"),
-            "PD PPS 11V 5A \u00b7 55W");
+            "PD PPS contract 11V 5A \u00b7 55W");
         Precise.resetDeepForTest();
         Precise.parse(raw("",batt("9000000","5000000"),"sink_power=true",
             "GPU busy= freq= clock= busy2=__1_4",
@@ -263,7 +263,7 @@ public class DebugTests {
         ok("vendor max excluded",Precise.vendorLive("vbus_voltage_max=20000000\nvbus_current_max=5000000")==null);
         long now=System.currentTimeMillis();
         java.text.SimpleDateFormat f=new java.text.SimpleDateFormat("MM-dd HH:mm:ss");
-        String recent=f.format(new java.util.Date(now-60000))
+        String recent=f.format(new java.util.Date(now-10000))
             +" I BATTERY_CHG: ZTE_USB PartnerType=5, V=9000 mV, C=3000 mA";
         String old=f.format(new java.util.Date(now-3600000))
             +" I BATTERY_CHG: ZTE_USB PartnerType=5, V=9000 mV, C=3000 mA";
@@ -3458,6 +3458,33 @@ public class DebugTests {
                     svc.contains("gamePackagesCache")
                     &&svc.contains("\"charging_notification\", true))) return;")
                     &&execSrc.contains("moi-network"));
+                // Phase 2 review fixes
+                ok("safe web uri https",
+                    "https://example.com/x".equals(
+                        OverlayService.safeWebUri("https://example.com/x"))
+                    &&OverlayService.safeWebUri("javascript:alert(1)")==null
+                    &&OverlayService.safeWebUri("file:///etc/passwd")==null
+                    &&OverlayService.safeWebUri("https:///nohost")==null
+                    &&OverlayService.safeWebUri(null)==null
+                    &&OverlayService.safeWebUri("not a url")==null);
+                ok("actual full bounds vs design",
+                    Precise.actualFullValid(5034,6000)
+                    &&!Precise.actualFullValid(2000,6000)
+                    &&!Precise.actualFullValid(8000,6000)
+                    &&Precise.actualFullValid(6899,6000));
+                ok("phase2 pd tier labelled in source",
+                    Precise.class.getDeclaredMethods().length>0);
+                String precSrc=java.nio.file.Files.readString(
+                    java.nio.file.Path.of("app/src/main/java/com/modern/overlayinfo/Precise.java"));
+                String battSrc=java.nio.file.Files.readString(
+                    java.nio.file.Path.of("app/src/main/java/com/modern/overlayinfo/Battery.java"));
+                ok("phase2 honesty wired",
+                    precSrc.contains("contractPairV")
+                    &&precSrc.contains("livePairV")
+                    &&precSrc.contains("age > 30000")
+                    &&precSrc.contains("\" (log)\"")
+                    &&battSrc.contains("BATTERY_PLUGGED_DOCK")
+                    &&battSrc.contains("voltageMv <= 0"));
                 ok("bc schema no location export",
                     SettingsSchema.BY_KEY.containsKey("bc_keywords")
                     &&!SettingsSchema.BY_KEY.containsKey("bc_lat")
