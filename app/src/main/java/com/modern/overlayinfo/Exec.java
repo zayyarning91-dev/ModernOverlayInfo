@@ -47,6 +47,7 @@ final class Exec {
     static final int DISK_QUEUE = 16;
     static final int IO_THREADS = 2;
     static final int IO_QUEUE = 8;
+    static final int NETWORK_QUEUE = 4;
 
     private static ThreadFactory factory(final String name) {
         final AtomicInteger n = new AtomicInteger();
@@ -75,6 +76,10 @@ final class Exec {
             pool(1, DISK_QUEUE, "moi-disk");
     private static final ThreadPoolExecutor IO =
             pool(IO_THREADS, IO_QUEUE, "moi-io");
+    // Broadcast HTTP only: a slow news fetch chain can never
+    // starve IO (CPU/storage/Shizuku/usage) work.
+    private static final ThreadPoolExecutor NETWORK =
+            pool(1, NETWORK_QUEUE, "moi-network");
     private static final ScheduledThreadPoolExecutor WATCHDOG =
             new ScheduledThreadPoolExecutor(1, factory("moi-watchdog"));
     static {
@@ -103,6 +108,9 @@ final class Exec {
     /** Misc off-main IO (import/export, CPU/StatFs, usage/package). */
     static boolean io(Runnable r) { return submit(IO, r); }
 
+    /** Serialized Broadcast HTTP fetches (weather/news/holidays). */
+    static boolean network(Runnable r) { return submit(NETWORK, r); }
+
     /** One-shot process watchdog. Cancel the future when the
      *  process finishes normally. */
     static ScheduledFuture<?> watchdog(Runnable r, long delayMs) {
@@ -121,4 +129,6 @@ final class Exec {
     static int diskPoolSize() { return DISK.getMaximumPoolSize(); }
     static int ioPoolSize() { return IO.getMaximumPoolSize(); }
     static int ioQueueSize() { return IO.getQueue().size(); }
+    static int networkPoolSize() { return NETWORK.getMaximumPoolSize(); }
+    static int networkQueueSize() { return NETWORK.getQueue().size(); }
 }

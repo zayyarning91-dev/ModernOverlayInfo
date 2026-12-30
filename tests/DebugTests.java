@@ -3426,6 +3426,38 @@ public class DebugTests {
                     &&svc.contains("animation off (background CPU policy)")
                     &&main.contains("appForegroundChanged(false)")
                     &&main.contains("appForegroundChanged(true)"));
+                // Phase 1 review fixes
+                ok("exec network pool 1",Exec.networkPoolSize()==1);
+                ok("news deadline 20s",
+                    !Broadcast.newsDeadlineExceeded(1000,20999)
+                    &&Broadcast.newsDeadlineExceeded(1000,21000));
+                String lyrSvc=java.nio.file.Files.readString(
+                    java.nio.file.Path.of("app/src/main/java/com/modern/overlayinfo/LyricsListenerService.java"));
+                String execSrc=java.nio.file.Files.readString(
+                    java.nio.file.Path.of("app/src/main/java/com/modern/overlayinfo/Exec.java"));
+                ok("phase1 lyrics notif filtered+debounced",
+                    lyrSvc.contains("EXTRA_MEDIA_SESSION")
+                    &&lyrSvc.contains("CATEGORY_TRANSPORT")
+                    &&lyrSvc.contains("lyricsListeningActive")
+                    &&lyrSvc.contains("postDelayed(refreshRun, 350)"));
+                ok("phase1 lyrics loop gated+screenoff cancel",
+                    svc.contains("lyricsLoopActive()")
+                    &&svc.contains("handler.removeCallbacks(lyricsFastLoop)")
+                    &&svc.contains("handler.removeCallbacks(tickWatchdog)"));
+                ok("phase1 broadcast off zero work",
+                    bc.substring(bc.indexOf("refreshDueInner"))
+                        .indexOf("if (!masterOn(s)) return;")
+                        <bc.substring(bc.indexOf("refreshDueInner"))
+                        .indexOf("migrateKeys(s, false)")
+                    &&bc.contains("!masterOn(s) || !contentOn(s, \"conditions\")")
+                    &&bc.contains("cancelLocationUpdate")
+                    &&bc.contains("bc_holiday_fail_at")
+                    &&bc.contains("Exec.network")
+                    &&main.contains("Broadcast.cancelLocationUpdate()"));
+                ok("phase1 misc guards",
+                    svc.contains("gamePackagesCache")
+                    &&svc.contains("\"charging_notification\", true))) return;")
+                    &&execSrc.contains("moi-network"));
                 ok("bc schema no location export",
                     SettingsSchema.BY_KEY.containsKey("bc_keywords")
                     &&!SettingsSchema.BY_KEY.containsKey("bc_lat")

@@ -163,6 +163,16 @@ public class OverlayService extends Service {
             });
         }
     }
+    /** Lightweight gate for LyricsListenerService: no wakeup
+     *  when screen off / charge-only / overlay off / current
+     *  mode has no lyrics label (Phase 1 fix). */
+    static boolean lyricsListeningActive() {
+        OverlayService s = instance;
+        return s != null && !s.destroyed && s.screenOn
+                && !s.chargeOnly && s.store != null
+                && s.store.overlayOn()
+                && s.store.currentMode().allLabels().contains("lyrics");
+    }
     /**
      * Mode changed (manual pick, landscape-adjust enter/exit, delete
      * fallback, import): rebuild the overlay NOW on the main thread
@@ -669,6 +679,10 @@ public class OverlayService extends Service {
                 else { hideOverlay(); hidePrompt();
                     handler.removeCallbacks(autoCheckLoop);
                     autoCheckRunning = false;
+                    handler.removeCallbacks(lyricsFastLoop);
+                    lyricsFastRunning = false;
+                    handler.removeCallbacks(tickWatchdog);
+                    watchdogRunning = false;
                     Lyrics.trimMemory(c, false, false);
                     Precise.trim();
                     if (store != null) store.trimMemory();
@@ -846,9 +860,14 @@ public class OverlayService extends Service {
                 : 300000L;
         if (now - broadcastFetchCheckAt > checkMs) {
             broadcastFetchCheckAt = now;
-            Exec.io(() -> {
-                Broadcast.refreshDue(this, store, false);
-                handler.post(() -> { if (!destroyed) updateBroadcast(); });
+            final Context appCtx = getApplicationContext();
+            final OverlayService self = this;
+            Exec.network(() -> {
+                Broadcast.refreshDue(appCtx, store, false);
+                handler.post(() -> {
+                    if (instance == self && !destroyed)
+                        updateBroadcast();
+                });
             });
         }
         broadcastItems = Broadcast.items(this, store);
@@ -2025,6 +2044,7 @@ public class OverlayService extends Service {
             for (LabelWindow w : windows.values()) ensureAutoAnimation(w);
             lastSegModeId = cm.id; overlayEstablished = true;
             lastStyleSig = styleSig(cm); // snap styled fresh windows
+            ensureLyricsFastLoop();
             return;
         }
         if (styleChanged) {
@@ -2267,8 +2287,11 @@ public class OverlayService extends Service {
                         "gaming".equals(m.type));
                 // Lyrics: lightweight fast loop only while shown;
                 // full tick stays at normal interval.
-                if (screenOn && m.allLabels().contains("lyrics")
-                        && store.overlayOn() && Lyrics.masterOn(store))
+                if (screenOn && !chargeOnly
+                        && m.allLabels().contains("lyrics")
+                        && store.overlayOn() && Lyrics.masterOn(store)
+                        && windows.get("lyrics") != null
+                        && !windows.get("lyrics").exiting)
                     ensureLyricsFastLoop();
                 if (b != null && b.pct >= 0 && b.pct < 15 && !b.pluggedIn())
                     interval = Math.max(interval, 5000);
@@ -2340,7 +2363,13 @@ public class OverlayService extends Service {
                         }
                     }
                 }
-                if (!destroyed && Lyrics.masterOn(store))
+                // Stop when no lyric is shown: the tick loop
+                // re-ensures this loop when a lyrics window with
+                // text appears, so no forever-reschedule polling.
+                LabelWindow w2 = windows.get("lyrics");
+                boolean shown = w2 != null && !w2.exiting
+                        && w2.lastText != null && !w2.lastText.isEmpty();
+                if (shown && lyricsLoopActive())
                     handler.postDelayed(this, Lyrics.tickIntervalMs(store));
                 else lyricsFastRunning = false;
             } catch (Throwable t) {
@@ -2349,13 +2378,24 @@ public class OverlayService extends Service {
                 // and reschedule; the tick loop also re-ensures it.
                 DebugLog.error("lyrics fast loop", t);
                 Lyrics.clearIntro();
-                if (!destroyed) handler.postDelayed(this, 500);
+                LabelWindow w3 = windows.get("lyrics");
+                if (lyricsLoopActive() && w3 != null && !w3.exiting)
+                    handler.postDelayed(this, 500);
                 else lyricsFastRunning = false;
             }
         }
     };
+    /** All conditions for the lyrics fast loop to run. */
+    private boolean lyricsLoopActive() {
+        if (destroyed || !screenOn || chargeOnly || store == null
+                || !store.overlayOn() || !Lyrics.masterOn(store))
+            return false;
+        return store.currentMode().allLabels().contains("lyrics");
+    }
     private void ensureLyricsFastLoop() {
-        if (destroyed || lyricsFastRunning) return;
+        if (lyricsFastRunning || !lyricsLoopActive()) return;
+        LabelWindow w = windows.get("lyrics");
+        if (w == null || w.exiting) return;
         lyricsFastRunning = true;
         handler.postDelayed(lyricsFastLoop, Lyrics.tickIntervalMs(store));
     }
@@ -2696,13 +2736,19 @@ public class OverlayService extends Service {
     private final Map<String, Boolean> gameCache =
             new java.util.concurrent.ConcurrentHashMap<>();
     private volatile String gameCacheList = null;
+    private volatile java.util.Set<String> gamePackagesCache =
+            java.util.Collections.emptySet();
     private boolean isGame(String pkg) {
         String list = store.getStr("game_packages", "");
         if (!list.equals(gameCacheList)) {
             gameCache.clear(); gameCacheList = list;
+            java.util.Set<String> parsed = new java.util.HashSet<>();
+            if (!list.trim().isEmpty())
+                for (String p : list.split("[,\\s]+"))
+                    if (!p.isEmpty()) parsed.add(p);
+            gamePackagesCache = parsed;
         }
-        for (String p : list.split("[,\\s]+"))
-            if (p.equals(pkg)) return true;
+        if (gamePackagesCache.contains(pkg)) return true;
         Boolean cached = gameCache.get(pkg);
         if (cached != null) return cached;
         // Category lookup is PackageManager IPC: background it,
@@ -3073,8 +3119,9 @@ public class OverlayService extends Service {
                 notifRetryQueued = true;
                 handler.postDelayed(() -> {
                     notifRetryQueued = false;
-                    if (!destroyed)
-                        updateNotification(new Battery(this), false);
+                    if (destroyed || (!screenOn && !store.getBool(
+                            "charging_notification", true))) return;
+                    updateNotification(new Battery(this), false);
                 }, 5000 - (now - lastNotifAt) + 50);
             }
             return;

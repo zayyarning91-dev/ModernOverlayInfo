@@ -324,6 +324,7 @@ public class MainActivity extends Activity {
         handler.postDelayed(refresher, 2000);
     }
     @Override protected void onPause() {
+        Broadcast.cancelLocationUpdate();
         if (store != null) store.prefs
                 .unregisterOnSharedPreferenceChangeListener(
                         lyricsMasterListener);
@@ -610,6 +611,7 @@ public class MainActivity extends Activity {
         OverlayTileService.requestUpdate(this);
     }
     @Override protected void onDestroy() {
+        Broadcast.cancelLocationUpdate();
         destroying = true;
         if (landscapeAdjust) exitLandscapeAdjust();
         // Dismiss sheets so no window/dialog outlives the Activity;

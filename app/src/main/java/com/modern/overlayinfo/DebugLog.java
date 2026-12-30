@@ -172,6 +172,7 @@ final class DebugLog {
     /** Start a CPU profile section; returns an opaque token.
      *  Must be ended on the SAME thread (thread CPU time). */
     static long[] profileStart() {
+        if (!enabled || paused) return null; // zero work when off
         long cpu = -1;
         try { cpu = Debug.threadCpuTimeNanos(); } catch (Throwable ignored) {}
         return new long[]{cpu, System.nanoTime()};

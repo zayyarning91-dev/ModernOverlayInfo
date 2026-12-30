@@ -1,7 +1,10 @@
 package com.modern.overlayinfo;
 
+import android.app.Notification;
 import android.content.ComponentName;
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
@@ -39,12 +42,29 @@ public class LyricsListenerService extends NotificationListenerService {
                     LyricsListenerService.class));
         } catch (Throwable ignored) {}
     }
-    @Override public void onNotificationPosted(StatusBarNotification sbn) {
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable refreshRun = OverlayService::refreshNow;
+    /** Media notifications only: unrelated notifications must
+     *  never wake the overlay (Phase 1 fix). Pure-ish gate. */
+    static boolean isMediaNotification(Notification n) {
+        return n != null && ((n.extras != null
+                && n.extras.containsKey(
+                        Notification.EXTRA_MEDIA_SESSION))
+                || Notification.CATEGORY_TRANSPORT.equals(n.category));
+    }
+    private void onMediaNotification(StatusBarNotification sbn) {
         if (!Lyrics.masterOn(this)) return; // zero lyric work OFF
-        OverlayService.refreshNow(); // song may have changed
+        if (sbn == null || !isMediaNotification(sbn.getNotification()))
+            return;
+        if (!OverlayService.lyricsListeningActive()) return;
+        // Debounce bursts (track change posts several at once).
+        handler.removeCallbacks(refreshRun);
+        handler.postDelayed(refreshRun, 350);
+    }
+    @Override public void onNotificationPosted(StatusBarNotification sbn) {
+        onMediaNotification(sbn); // song may have changed
     }
     @Override public void onNotificationRemoved(StatusBarNotification sbn) {
-        if (!Lyrics.masterOn(this)) return;
-        OverlayService.refreshNow();
+        onMediaNotification(sbn);
     }
 }

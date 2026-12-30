@@ -234,6 +234,13 @@ final class Broadcast {
     private static void migrateData(Store s) {
         long now = System.currentTimeMillis();
         java.util.Map<String, ?> all = s.prefs.getAll();
+        // Batch every edit into ONE editor, applied once at the
+        // end if anything changed (Phase 1 fix). Pending values
+        // are tracked so later reads see migrated values.
+        android.content.SharedPreferences.Editor ed = s.prefs.edit();
+        java.util.Map<String, Object> pending =
+                new java.util.HashMap<>();
+        boolean[] changed = {false};
         // v1: toggle keys holding legacy cache text / wrong type.
         String[][] pairs = {{"bc_conditions", CONDITIONS_CACHE},
                 {"bc_news", NEWS_CACHE},
@@ -241,14 +248,14 @@ final class Broadcast {
         for (String[] pair : pairs) {
             Object raw = all.get(pair[0]);
             if (raw instanceof String) {
-                s.prefs.edit().putString(pair[1], (String) raw)
-                        .putBoolean(pair[0], true).apply();
+                migPut(ed, pending, changed, pair[1], (String) raw);
+                migPut(ed, pending, changed, pair[0], Boolean.TRUE);
                 DebugLog.log("BROADCAST", "migrated legacy cache "
                         + pair[0] + " -> " + pair[1]
                         + ", toggle restored ON");
             } else if (raw != null && !(raw instanceof Boolean)) {
-                s.prefs.edit().putBoolean(pair[0],
-                        Store.coerceBool(raw, true)).apply();
+                migPut(ed, pending, changed, pair[0],
+                        Store.coerceBool(raw, true));
             }
         }
         // Cache keys must hold strings; anything else is dropped
@@ -257,74 +264,114 @@ final class Broadcast {
                 CALENDAR_CACHE, "bc_holiday_cache", "bc_keywords",
                 "bc_countdays", "bc_animation", "bc_country",
                 "bc_subdivision", "bc_lat", "bc_lon", "bc_loc_name"}) {
-            Object raw = all.get(k);
-            if (raw != null && !(raw instanceof String))
-                s.prefs.edit().remove(k).apply();
+            Object raw = pending.containsKey(k)
+                    ? pending.get(k) : all.get(k);
+            if (raw != null && !(raw instanceof String)) {
+                ed.remove(k); pending.put(k, null);
+                changed[0] = true;
+            }
         }
         // Wrong-typed numerics rewritten coerced + clamped, so a
         // legacy/imported value can never crash or wedge a row.
-        rewriteInt(s, all, "bc_news_per_keyword", newsPerKeyword(s));
-        rewriteInt(s, all, "bc_slot_dp", slotWidthDp(s));
-        rewriteInt(s, all, "bc_slot_h_dp", slotHeightDp(s));
-        rewriteInt(s, all, "bc_anim_ms", animationMs(s));
-        rewriteInt(s, all, "bc_pos_x_dp", posXDp(s));
-        rewriteInt(s, all, "bc_pos_y_dp", posYDp(s));
-        rewriteInt(s, all, "bc_offline_icon_dp", offlineIconDp(s));
-        rewriteInt(s, all, "bc_duration", durationSec(s));
+        rewriteInt(ed, pending, changed, all,
+                "bc_news_per_keyword", newsPerKeyword(s));
+        rewriteInt(ed, pending, changed, all,
+                "bc_slot_dp", slotWidthDp(s));
+        rewriteInt(ed, pending, changed, all,
+                "bc_slot_h_dp", slotHeightDp(s));
+        rewriteInt(ed, pending, changed, all,
+                "bc_anim_ms", animationMs(s));
+        rewriteInt(ed, pending, changed, all,
+                "bc_pos_x_dp", posXDp(s));
+        rewriteInt(ed, pending, changed, all,
+                "bc_pos_y_dp", posYDp(s));
+        rewriteInt(ed, pending, changed, all,
+                "bc_offline_icon_dp", offlineIconDp(s));
+        rewriteInt(ed, pending, changed, all,
+                "bc_duration", durationSec(s));
         for (String k : new String[]{"conditions", "calendar"})
-            rewriteInt(s, all, "bc_refresh_" + k, refreshMin(s, k));
+            rewriteInt(ed, pending, changed, all,
+                    "bc_refresh_" + k, refreshMin(s, k));
         // Invalid enum strings fall back honestly.
         if (all.containsKey("bc_animation")
                 && !animation(s).equals(s.getStr("bc_animation", "")))
-            s.putStr("bc_animation", animation(s));
+            migPut(ed, pending, changed, "bc_animation", animation(s));
         if (all.containsKey("bc_country")
                 && !countryCode(s).equals(s.getStr("bc_country", "")))
-            s.putStr("bc_country", countryCode(s));
+            migPut(ed, pending, changed, "bc_country", countryCode(s));
         // Future/negative fetch timestamps reset: due() would
         // otherwise wait until the future date passes.
         for (String k : new String[]{"bc_news_at",
                 "bc_conditions_at", "bc_cal_at", "bc_loc_at"}) {
             long v = s.getLong(k, 0);
             if (isBadTimestamp(v, now)) {
-                s.putLong(k, 0);
+                migPut(ed, pending, changed, k, 0L);
                 DebugLog.log("BROADCAST", "reset bad timestamp " + k);
             }
         }
         // Cache self-heal: strip leading emoji, drop corrupt
         // lines, dedupe. Rewrite only when something changed.
-        String news = s.getStr(NEWS_CACHE, "");
+        String news = migStr(pending, all, NEWS_CACHE);
         String cleanNews = sanitizeNewsCache(news);
-        if (!cleanNews.equals(news)) s.putStr(NEWS_CACHE, cleanNews);
-        String cal = s.getStr(CALENDAR_CACHE, "");
+        if (!cleanNews.equals(news))
+            migPut(ed, pending, changed, NEWS_CACHE, cleanNews);
+        String cal = migStr(pending, all, CALENDAR_CACHE);
         if (!stripLeadingEmoji(cal).equals(cal))
-            s.putStr(CALENDAR_CACHE, stripLeadingEmoji(cal));
-        String cond = s.getStr(CONDITIONS_CACHE, "");
+            migPut(ed, pending, changed, CALENDAR_CACHE,
+                    stripLeadingEmoji(cal));
+        String cond = migStr(pending, all, CONDITIONS_CACHE);
         String cleanCond = sanitizeConditionsCache(cond);
         if (!cleanCond.equals(cond))
-            s.putStr(CONDITIONS_CACHE, cleanCond);
-        String kws = s.getStr("bc_keywords", "");
+            migPut(ed, pending, changed, CONDITIONS_CACHE, cleanCond);
+        String kws = migStr(pending, all, "bc_keywords");
         StringBuilder kb = new StringBuilder();
         for (String k : keywords(s)) {
             if (kb.length() > 0) kb.append('\n');
             kb.append(k);
         }
-        if (!kb.toString().equals(kws)) s.putStr("bc_keywords", kb.toString());
-        String cds = s.getStr("bc_countdays", "");
+        if (!kb.toString().equals(kws))
+            migPut(ed, pending, changed, "bc_keywords", kb.toString());
+        String cds = migStr(pending, all, "bc_countdays");
         String cleanCds = sanitizeCountDays(cds);
-        if (!cleanCds.equals(cds)) s.putStr("bc_countdays", cleanCds);
+        if (!cleanCds.equals(cds))
+            migPut(ed, pending, changed, "bc_countdays", cleanCds);
         if (s.getInt("bc_data_version", 0) != DATA_VERSION) {
-            s.putInt("bc_data_version", DATA_VERSION);
+            migPut(ed, pending, changed, "bc_data_version",
+                    DATA_VERSION);
             DebugLog.log("BROADCAST", "data migrated to v"
                     + DATA_VERSION);
         }
+        if (changed[0]) ed.apply();
     }
-    private static void rewriteInt(Store s, java.util.Map<String, ?> all,
-                                   String key, int value) {
+    private static void migPut(
+            android.content.SharedPreferences.Editor ed,
+            java.util.Map<String, Object> pending, boolean[] changed,
+            String key, Object value) {
+        pending.put(key, value);
+        changed[0] = true;
+        if (value instanceof String) ed.putString(key, (String) value);
+        else if (value instanceof Boolean)
+            ed.putBoolean(key, (Boolean) value);
+        else if (value instanceof Integer)
+            ed.putInt(key, (Integer) value);
+        else if (value instanceof Long) ed.putLong(key, (Long) value);
+    }
+    private static String migStr(
+            java.util.Map<String, Object> pending,
+            java.util.Map<String, ?> all, String key) {
+        Object v = pending.containsKey(key) ? pending.get(key)
+                : all.get(key);
+        return v instanceof String ? (String) v : "";
+    }
+    private static void rewriteInt(
+            android.content.SharedPreferences.Editor ed,
+            java.util.Map<String, Object> pending, boolean[] changed,
+            java.util.Map<String, ?> all, String key, int value) {
         Object raw = all.get(key);
         if (raw != null && !(raw instanceof Integer))
-            s.prefs.edit().putInt(key, value).apply();
+            migPut(ed, pending, changed, key, value);
         else if (raw instanceof Integer && (Integer) raw != value)
-            s.putInt(key, value); // out-of-range legacy value clamped
+            migPut(ed, pending, changed, key, value);
     }
     static boolean isBadTimestamp(long v, long nowMs) {
         return v < 0 || v > nowMs + 5 * 60000L;
@@ -813,17 +860,41 @@ final class Broadcast {
     }
     /** Auto-update on app open (owner rule). Only when permission
      *  already granted; never prompts blindly. Callback on main. */
+    private static volatile LocationListener activeLocListener;
+    private static volatile LocationManager activeLocManager;
+    /** Cancel a pending fresh-fix listener (Activity pause/
+     *  destroy): no GPS work outlives the UI. */
+    static void cancelLocationUpdate() {
+        LocationListener l = activeLocListener;
+        LocationManager lm = activeLocManager;
+        activeLocListener = null; activeLocManager = null;
+        if (l != null && lm != null) {
+            try { lm.removeUpdates(l); } catch (Exception ignored) {}
+        }
+    }
     static void updateLocation(final Context ctx, final Store s,
                                final Runnable done) {
+        // Disabled = zero work: no LocationManager/Geocoder at
+        // all when Broadcast master or Conditions is OFF.
+        if (!masterOn(s) || !contentOn(s, "conditions")) {
+            if (done != null) done.run();
+            return;
+        }
+        final java.util.concurrent.atomic.AtomicBoolean doneOnce =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        final Runnable once = () -> {
+            if (done != null && doneOnce.compareAndSet(false, true))
+                done.run();
+        };
         if (!s.getBool("bc_location_auto", true)
                 || !hasLocationPermission(ctx)) {
-            if (done != null) done.run();
+            once.run();
             return;
         }
         try {
             LocationManager lm = (LocationManager)
                     ctx.getSystemService(Context.LOCATION_SERVICE);
-            if (lm == null) { if (done != null) done.run(); return; }
+            if (lm == null) { once.run(); return; }
             Location best = null;
             for (String p : new String[]{LocationManager.GPS_PROVIDER,
                     LocationManager.NETWORK_PROVIDER,
@@ -834,7 +905,7 @@ final class Broadcast {
                             || l.getTime() > best.getTime())) best = l;
                 } catch (Exception ignored) {}
             }
-            if (best != null) saveLocation(ctx, s, best, done);
+            if (best != null) saveLocation(ctx, s, best, once);
             // Battery: a fresh fix only when last-known is stale
             // (>10 min) or missing; app-open is the only trigger,
             // never background GPS.
@@ -845,7 +916,11 @@ final class Broadcast {
             ref[0] = new LocationListener() {
                 @Override public void onLocationChanged(Location l) {
                     try { lm.removeUpdates(ref[0]); } catch (Exception ignored) {}
-                    saveLocation(ctx, s, l, done);
+                    if (activeLocListener == ref[0]) {
+                        activeLocListener = null;
+                        activeLocManager = null;
+                    }
+                    saveLocation(ctx, s, l, once);
                 }
                 @Override public void onStatusChanged(String p, int st, Bundle b) {}
                 @Override public void onProviderEnabled(String p) {}
@@ -854,15 +929,20 @@ final class Broadcast {
             String provider = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
                     ? LocationManager.NETWORK_PROVIDER
                     : LocationManager.GPS_PROVIDER;
+            cancelLocationUpdate(); // replace any stale listener
+            activeLocListener = ref[0]; activeLocManager = lm;
             lm.requestLocationUpdates(provider, 0, 0, ref[0],
                     Looper.getMainLooper());
             h.postDelayed(() -> {
                 try { lm.removeUpdates(ref[0]); } catch (Exception ignored) {}
+                if (activeLocListener == ref[0]) {
+                    activeLocListener = null; activeLocManager = null;
+                }
             }, 15000);
-            if (best == null && done != null) done.run();
+            if (best == null) once.run();
         } catch (Exception e) {
             DebugLog.error("broadcast location", e);
-            if (done != null) done.run();
+            once.run();
         }
     }
     private static void saveLocation(final Context ctx, final Store s,
@@ -1066,8 +1146,8 @@ final class Broadcast {
         finally { DebugLog.profileEnd("broadcastFetch", tok); }
     }
     private static void refreshDueInner(Context ctx, Store s, boolean force) {
-        migrateKeys(s, true);
-        if (!masterOn(s)) return; // OFF = zero fetch work
+        if (!masterOn(s)) return; // OFF = zero fetch work, no migrate
+        migrateKeys(s, false); // once per process, not forced
         long now = System.currentTimeMillis();
         // Battery/debug: log only actual fetches, not every skip
         // check (v1.10.2 log was mostly skip spam).
@@ -1103,7 +1183,11 @@ final class Broadcast {
                 // country changes. State change filters locally,
                 // no fetch at all.
                 String key = holidayCacheKey(s, now);
-                if (!offline && !key.equals(s.getStr("bc_holiday_key", ""))) {
+                boolean holidayBackoff = !force
+                        && now - s.getLong("bc_holiday_fail_at", 0)
+                                < 6L * 3600000L;
+                if (!offline && !holidayBackoff
+                        && !key.equals(s.getStr("bc_holiday_key", ""))) {
                     String text = fetchLocalHolidaysYear(s, now);
                     if (!text.isEmpty()) {
                         s.putStr("bc_holiday_cache", text);
@@ -1112,8 +1196,10 @@ final class Broadcast {
                                 + key + " lines="
                                 + text.split("\n").length);
                     } else {
+                        s.putLong("bc_holiday_fail_at", now);
                         DebugLog.log("BROADCAST", "holidays fetch EMPTY "
-                                + key + " (offline fixed dates show)");
+                                + key + " (offline fixed dates show,"
+                                + " retry after 6h)");
                     }
                 }
             }
@@ -1600,7 +1686,7 @@ final class Broadcast {
             final Store s,
             final java.util.function.IntConsumer done) {
         if (!masterOn(s)) { if (done != null) done.accept(-2); return; }
-        Exec.io(() -> {
+        Exec.network(() -> {
             int n;
             try {
                 n = refreshConditionsNow(ctx, s,
@@ -1645,7 +1731,7 @@ final class Broadcast {
             final java.util.function.IntConsumer done) {
         if (!masterOn(s)) { if (done != null) done.accept(-2); return; }
         s.putLong("bc_news_at", 0);
-        Exec.io(() -> {
+        Exec.network(() -> {
             int n;
             try { n = refreshNewsNow(s, System.currentTimeMillis()); }
             catch (Throwable t) {
@@ -1665,15 +1751,28 @@ final class Broadcast {
     /** Daily fetch. Returns null when every request failed
      *  (keep old cache, retry later); otherwise the new cache
      *  text, possibly empty = no fresh headline (old deleted). */
+    static final long NEWS_FETCH_DEADLINE_MS = 20000L;
+    static boolean newsDeadlineExceeded(long startMs, long nowMs) {
+        return nowMs - startMs >= NEWS_FETCH_DEADLINE_MS;
+    }
     static String fetchNews(Store s, long nowMs) {
         List<Item> all = new ArrayList<>();
         boolean anyOk = false;
         int perKeyword = newsPerKeyword(s);
+        long fetchStart = System.currentTimeMillis();
         for (String kw : keywords(s)) {
+            if (newsDeadlineExceeded(fetchStart,
+                    System.currentTimeMillis())) {
+                DebugLog.log("BROADCAST",
+                        "news fetch deadline 20s reached");
+                break;
+            }
             List<Item> pool = new ArrayList<>();
             List<Item> kept = new ArrayList<>();
             int stage = 0;
             for (String url : newsQueryUrls(kw)) {
+                if (newsDeadlineExceeded(fetchStart,
+                        System.currentTimeMillis())) break;
                 stage++;
                 String xml = httpGet(url);
                 if (xml.isEmpty()) {
