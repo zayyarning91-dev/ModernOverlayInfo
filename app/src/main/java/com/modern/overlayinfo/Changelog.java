@@ -9,8 +9,8 @@ import java.util.List;
 final class Changelog {
     /** Single version constant (manual build has no BuildConfig):
      *  build.sh VERSION_NAME must match this; the HTTP User-Agent
-     *  and Settings version derive from the same release. build.sh VERSION_CODE 90. */
-    static final String CURRENT_VERSION = "1.10.18-stable";
+     *  and Settings version derive from the same release. build.sh VERSION_CODE 91. */
+    static final String CURRENT_VERSION = "1.10.19-stable";
     static final class Entry {
         final String version;
         final String[] changes;
@@ -21,6 +21,9 @@ final class Changelog {
 
     static final Entry[] ENTRIES = {
         new Entry("v" + CURRENT_VERSION,
+            "Weather rain fix: raining now requires actual rain/precipitation above 0mm when those fields are present -- a rain weather code alone no longer shows Light rain when nothing is falling (code only counts if mm data is missing)",
+            "Debug log records raw rainMm/precipMm/code on every conditions fetch so a wrong rain reading can be diagnosed from the export"),
+        new Entry("v1.10.18-stable",
             "Overlay windows no longer do a redundant layout update right after being added (hardware-acceleration flag WindowManager adds itself no longer counts as a change)",
             "Lyrics frame cheaper still: playback state is cached and song position extrapolated between callbacks instead of Binder IPC every frame, so background lyrics CPU drops further",
             "Debug trim log breaks down blob size per file, and an already-oversized lyrics cache is pruned on app start, not only on the next write"),
