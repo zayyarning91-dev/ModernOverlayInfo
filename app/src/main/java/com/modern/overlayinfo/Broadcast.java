@@ -1317,7 +1317,8 @@ final class Broadcast {
             String json = httpGet(url);
             java.util.LinkedHashMap<String, String> parts =
                     WeatherProviders.weatherApiParts(json);
-            DebugLog.log("BROADCAST", "conditions raw provider=weatherapi"
+            DebugLog.log("BROADCAST",
+                    WeatherProviders.weatherApiRawLog(json)
                     + " parts=" + parts.keySet());
             return encodeConditionParts(parts);
         }
@@ -1336,7 +1337,7 @@ final class Broadcast {
             java.util.LinkedHashMap<String, String> parts =
                     WeatherProviders.owmParts(json, aq);
             DebugLog.log("BROADCAST",
-                    "conditions raw provider=openweathermap"
+                    WeatherProviders.owmRawLog(json)
                     + " parts=" + parts.keySet());
             return encodeConditionParts(parts);
         }
@@ -1353,12 +1354,15 @@ final class Broadcast {
         if (wx == null || wx.isEmpty()) return "";
         // Raw rain inputs, so a false "raining" can be diagnosed
         // from the exported log (code vs actual mm).
-        DebugLog.log("BROADCAST", "conditions raw rainMm="
-                + num(wx, "rain") + " precipMm="
-                + num(wx, "precipitation") + " code="
-                + num(wx, "weather_code") + " raining="
-                + isRaining(num(wx, "weather_code"),
-                        num(wx, "rain"),
+        Double omCode = num(wx, "weather_code");
+        DebugLog.log("BROADCAST",
+                "conditions raw provider=openmeteo cond=\"code "
+                + (omCode == null ? "?" : omCode.intValue())
+                + " " + rainType(omCode, num(wx, "rain"),
+                        num(wx, "precipitation"))
+                + "\" rainMm=" + num(wx, "rain") + " precipMm="
+                + num(wx, "precipitation") + " raining="
+                + isRaining(omCode, num(wx, "rain"),
                         num(wx, "precipitation")));
         // Battery: second request only when AQI/UV actually shown.
         String aq = (conditionOn(s, "aqi") || conditionOn(s, "uv"))
@@ -1394,7 +1398,14 @@ final class Broadcast {
                 && rain == null && precip == null && code == null
                 && wind == null) return parts;
         boolean raining = isRaining(code, rain, precip);
-        parts.put("rain", raining ? rainType(code, rain, precip) : "No rain");
+        Double mm = rain == null ? precip : precip == null ? rain
+                : Math.max(rain, precip);
+        // mm amount in the text (v1.10.25); code-only raining
+        // with no mm data keeps the plain type label.
+        parts.put("rain", raining && mm == null
+                ? rainType(code, rain, precip)
+                : WeatherProviders.rainText(
+                        rainType(code, rain, precip), mm));
         if (temp != null) parts.put("temp", Math.round(temp) + "\u00B0C");
         if (feels != null)
             parts.put("feels", "Feels " + Math.round(feels) + "\u00B0C");
@@ -1462,7 +1473,7 @@ final class Broadcast {
                 || "wind".equals(k) || "uv".equals(k);
     }
     static String classifyConditionSegment(String seg) {
-        if (isRainText(seg) || seg.equals("No rain")) return "rain";
+        if (isRainText(seg) || seg.startsWith("No rain")) return "rain";
         if (seg.startsWith("Feels ")) return "feels";
         if (seg.startsWith("Humidity ")) return "humidity";
         if (seg.startsWith("AQI ")) return "aqi";

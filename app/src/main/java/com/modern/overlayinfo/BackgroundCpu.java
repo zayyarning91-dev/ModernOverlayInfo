@@ -34,6 +34,16 @@ final class BackgroundCpu {
             boolean preview) {
         return foreground || preview;
     }
+    /** Broadcast transition animation (owner v1.10.25): runs
+     *  in background too, whenever the screen is on and the
+     *  user picked a non-None effect -- rotation is slow
+     *  (15s+ in background) so one entrance per item is cheap.
+     *  Label auto/value animations stay foreground-only. Pure. */
+    static boolean broadcastAnimationAllowed(boolean screenOn,
+            String animationSetting) {
+        return screenOn && animationSetting != null
+                && !"None".equals(animationSetting);
+    }
     /** Owner v1.10.20: broadcast marquee rolling stays ON in
      *  background, but stepped manually at ~15fps (66ms)
      *  instead of the native marquee's frame-rate redraw.
@@ -94,7 +104,7 @@ final class BackgroundCpu {
                         foreground, gaming)
                 + " animations="
                 + (animationsAllowed(foreground, false)
-                        ? "on" : "off+marquee15fps")
+                        ? "on" : "off+marquee15fps+bcAnim")
                 + " broadcastDelayFactor="
                 + (foreground ? "1x" : "2x(min15s)")
                 + " autoCheckMs=" + autoCheckDelayMs(foreground)

@@ -1244,11 +1244,15 @@ public class OverlayService extends Service {
     }
     private void animateBroadcastIn() {
         if (broadcastText == null) return;
-        if (!BackgroundCpu.animationsAllowed(appForeground(),
-                false)) {
+        // v1.10.25: broadcast transition plays in background
+        // too (screen on + non-None); label animations remain
+        // gated by the background CPU policy elsewhere.
+        if (!BackgroundCpu.broadcastAnimationAllowed(screenOn,
+                Broadcast.animation(store))) {
             AnimFx.reset(broadcastText);
+            if (broadcastRolling) broadcastText.setSelected(true);
             DebugLog.log("BROADCAST",
-                    "animation off (background CPU policy)");
+                    "animation off (screen off or None)");
             return;
         }
         // Offline dish waves are the animation; a transition

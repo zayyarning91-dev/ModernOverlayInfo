@@ -145,13 +145,70 @@ final class WeatherProviders {
                 || (c >= 1240 && c <= 1246)
                 || c == 1273 || c == 1276;
     }
-    /** Honest rain: meaningful precip, or a rain condition with
-     *  some precip, or a rain condition when precip is unreported.
-     *  A rain condition with 0mm is NOT raining (model noise). */
+    /** Real-rain threshold shared by all providers (v1.10.25):
+     *  live Malaysia check -- WeatherAPI/OWM said Light rain
+     *  while Open-Meteo (>=0.25mm) correctly said No rain. */
+    static final double RAIN_MIN_MM = 0.25;
+    /** Honest rain: ONLY meaningful measured precip counts.
+     *  A rain condition/text alone (precip missing, 0, or trace
+     *  <0.25mm) is model noise, never raining. */
     static boolean rainingNow(boolean rainCondition, Double mm) {
-        if (mm != null && mm >= 0.25) return true;
-        if (mm == null) return rainCondition;
-        return rainCondition && mm > 0;
+        return mm != null && mm >= RAIN_MIN_MM;
+    }
+    /** Clean mm: 0.08mm / 0.8mm / 3.2mm / 1mm (no trailing
+     *  zeros). Empty for missing/non-positive. Pure. */
+    static String formatMm(Double mm) {
+        if (mm == null || mm.isNaN() || mm <= 0) return "";
+        String v = String.format(Locale.US, "%.2f", mm);
+        if (v.contains(".")) {
+            v = v.replaceAll("0+$", "").replaceAll("\\.$", "");
+        }
+        return v + "mm";
+    }
+    /** Rain part text with the actual amount (v1.10.25):
+     *  "Light rain 0.8mm" when raining, "No rain (0.08mm)"
+     *  for suppressed trace, plain "No rain" at 0/missing. */
+    static String rainText(String label, Double mm) {
+        if (rainingNow(true, mm)) {
+            String base = label == null || label.trim().isEmpty()
+                    ? "Raining" : cap(label);
+            return base + " " + formatMm(mm);
+        }
+        String trace = formatMm(mm);
+        return trace.isEmpty() ? "No rain"
+                : "No rain (" + trace + ")";
+    }
+    private static String logCond(String text) {
+        if (text == null) return "";
+        String t = text.replace((char)34,(char)32).replaceAll("[\r\n]", " ").trim();
+        return t.length() > 60 ? t.substring(0, 60) : t;
+    }
+    /** Raw rain log line (no key/URL ever): provider, condition
+     *  text, precip mm, verdict. Pure. */
+    static String weatherApiRawLog(String json) {
+        Map<String, Object> cur = obj(root(json), "current");
+        Map<String, Object> cond = obj(cur, "condition");
+        Double precip = num(cur, "precip_mm");
+        return "conditions raw provider=weatherapi cond=\""
+                + logCond(str(cond, "text")) + "\" precipMm="
+                + precip + " raining="
+                + rainingNow(false, precip);
+    }
+    static String owmRawLog(String json) {
+        Map<String, Object> r = root(json);
+        Double rain1h = num(obj(r, "rain"), "1h");
+        String desc = null;
+        Object w = r == null ? null : r.get("weather");
+        if (w instanceof List && !((List<?>) w).isEmpty()
+                && ((List<?>) w).get(0) instanceof Map) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> w0 =
+                    (Map<String, Object>) ((List<?>) w).get(0);
+            desc = str(w0, "description");
+        }
+        return "conditions raw provider=openweathermap cond=\""
+                + logCond(desc) + "\" precipMm=" + rain1h
+                + " raining=" + rainingNow(false, rain1h);
     }
     static LinkedHashMap<String, String> weatherApiParts(String json) {
         LinkedHashMap<String, String> p = new LinkedHashMap<>();
@@ -166,13 +223,9 @@ final class WeatherProviders {
         if (temp == null && feels == null && hum == null
                 && wind == null && precip == null && code == null)
             return p; // error/empty payload: no parts, never fake
-        boolean rainCond = code != null
-                && weatherApiRainCode(code.intValue());
-        boolean raining = rainingNow(rainCond, precip);
-        p.put("rain", raining
-                ? (text != null && !text.trim().isEmpty()
-                        ? cap(text) : "Raining")
-                : "No rain");
+        // Rain verdict is precip-only (v1.10.25); condition
+        // text is just the label when it really is raining.
+        p.put("rain", rainText(text, precip));
         putCommon(p, temp, feels, hum, wind, uv);
         Map<String, Object> aq = obj(cur, "air_quality");
         if (aq != null) {
@@ -218,12 +271,7 @@ final class WeatherProviders {
         if (temp == null && feels == null && hum == null
                 && windMs == null && id == null)
             return p; // error/empty payload: no parts
-        boolean rainCond = id != null && owmRainId(id.intValue());
-        boolean raining = rainingNow(rainCond, rain1h);
-        p.put("rain", raining
-                ? (desc != null && !desc.trim().isEmpty()
-                        ? cap(desc) : "Raining")
-                : "No rain");
+        p.put("rain", rainText(desc, rain1h));
         // wind.speed is m/s in metric units; UV/AQI omitted unless
         // really fetched -- never invented.
         putCommon(p, temp, feels, hum,

@@ -601,13 +601,13 @@ public class DebugTests {
         ok("gate both off hidden",!Store.preciseAvailable(false,true,false,true));
         ok("gate on not granted",!Store.preciseAvailable(true,false,true,false));
         // Changelog: latest first, current version present.
-        eq("changelog latest",Changelog.latestVersion(),"v1.10.24-stable");
+        eq("changelog latest",Changelog.latestVersion(),"v1.10.25-stable");
         ok("changelog has 1.6.7",Changelog.hasVersion("1.6.7-beta"));
         ok("changelog has 1.6.6",Changelog.hasVersion("1.6.6-beta"));
         ok("changelog has 1.6.5",Changelog.hasVersion("v1.6.5-beta"));
         ok("changelog has 1.6.4",Changelog.hasVersion("v1.6.4-beta"));
         ok("changelog newest first",Changelog.entries().get(0).version
-            .equals("v1.10.24-stable") && Changelog.entries().size()>=5);
+            .equals("v1.10.25-stable") && Changelog.entries().size()>=5);
         // Notification: short collapsed, separate expanded lines, honest.
         NotificationText.Result nr=NotificationText.charging(96,"AC",
             "PD PPS 8.67V 1.24A \u00b7 11W","8.67V-1.24A \u00b7 11W",
@@ -825,7 +825,7 @@ public class DebugTests {
             &&Changelog.hasVersion("1.9.3-stable")
             &&Changelog.hasVersion("1.9.2-stable")
             &&Changelog.hasVersion("1.9.1-beta")
-            &&Changelog.latestVersion().equals("v1.10.24-stable"));
+            &&Changelog.latestVersion().equals("v1.10.25-stable"));
         try {
             String sess=new String(java.nio.file.Files.readAllBytes(
                 java.nio.file.Paths.get("app/src/main/java/com/modern/overlayinfo/Sessions.java")),"UTF-8");
@@ -2690,7 +2690,7 @@ public class DebugTests {
                     .contains("CLOCK_TICK"));
             ok("r8 opt-in",build6.contains("MOI_R8")
                 &&build6.contains("proguard-rules.pro"));
-            ok("version code 96",build6.contains("VERSION_CODE=96"));
+            ok("version code 97",build6.contains("VERSION_CODE=97"));
         } catch (Exception e) { ok("phase6 source readable",false); }
 
         // ---- v1.9.1: compact pill / switch tap / memory trim ----
@@ -2769,10 +2769,10 @@ public class DebugTests {
                     main192.contains("lyricsMasterListener")
                     &&main192.contains("registerOnSharedPreferenceChangeListener")
                     &&main192.contains("refreshLyricsMasterRow"));
-                ok("stable naming",build192.contains("VERSION_NAME=1.10.24-stable")
-                    &&build192.contains("VERSION_CODE=96")
+                ok("stable naming",build192.contains("VERSION_NAME=1.10.25-stable")
+                    &&build192.contains("VERSION_CODE=97")
                     &&build192.contains("ModernOverlayInfo-stable.apk")
-                    &&Changelog.CURRENT_VERSION.equals("1.10.24-stable"));
+                    &&Changelog.CURRENT_VERSION.equals("1.10.25-stable"));
             } catch (Exception e) { ok("v192 source readable",false); }
         }
         // ---- v1.9.3-stable: Overlay switch/QS both-way sync ----
@@ -3020,7 +3020,7 @@ public class DebugTests {
                 +"\"condition\":{\"text\":\"Light rain\",\"code\":1183},"
                 +"\"air_quality\":{\"pm2_5\":18.0,\"us-epa-index\":2}}}";
             java.util.Map<String,String> wp=WeatherProviders.weatherApiParts(wapi);
-            eq("wapi rain",wp.get("rain"),"Light rain");
+            eq("wapi rain",wp.get("rain"),"Light rain 0.6mm");
             eq("wapi temp",wp.get("temp"),"31\u00B0C");
             eq("wapi feels",wp.get("feels"),"Feels 36\u00B0C");
             eq("wapi humidity",wp.get("humidity"),"Humidity 78%");
@@ -3033,8 +3033,9 @@ public class DebugTests {
                 WeatherProviders.weatherApiParts(wapiDry).get("rain"),"No rain");
             String wapiTrace="{\"current\":{\"temp_c\":30,\"precip_mm\":0.05,"
                 +"\"condition\":{\"text\":\"Light drizzle\",\"code\":1153}}}";
-            ok("wapi trace precip with rain cond rains",
-                !"No rain".equals(WeatherProviders.weatherApiParts(wapiTrace).get("rain")));
+            eq("wapi trace precip suppressed with mm",
+                WeatherProviders.weatherApiParts(wapiTrace).get("rain"),
+                "No rain (0.05mm)");
             String wapiZero="{\"current\":{\"temp_c\":30,\"precip_mm\":0,"
                 +"\"condition\":{\"text\":\"Light rain\",\"code\":1183}}}";
             eq("wapi rain cond 0mm no rain",
@@ -3054,7 +3055,7 @@ public class DebugTests {
                 +"\"main\":{\"temp\":29.4,\"feels_like\":34.1,\"humidity\":84},"
                 +"\"wind\":{\"speed\":3.0},\"rain\":{\"1h\":1.2}}";
             java.util.Map<String,String> op=WeatherProviders.owmParts(owm,"");
-            eq("owm rain",op.get("rain"),"Moderate rain");
+            eq("owm rain",op.get("rain"),"Moderate rain 1.2mm");
             eq("owm temp",op.get("temp"),"29\u00B0C");
             eq("owm wind ms to kmh",op.get("wind"),"Wind 11 km/h");
             ok("owm no uv/aqi invented",!op.containsKey("uv")
@@ -3070,6 +3071,75 @@ public class DebugTests {
             ok("owm error payload no parts",
                 WeatherProviders.owmParts("{\"cod\":401,\"message\":\"bad\"}","").isEmpty()
                 &&WeatherProviders.owmParts("","").isEmpty());
+            // v1.10.25: >=0.25mm rule for WeatherAPI/OWM + mm text.
+            String wapiShower0="{\"current\":{\"temp_c\":30,\"precip_mm\":0,"
+                +"\"condition\":{\"text\":\"Light rain shower\",\"code\":1240}}}";
+            String wapiShower01="{\"current\":{\"temp_c\":30,\"precip_mm\":0.1,"
+                +"\"condition\":{\"text\":\"Light rain shower\",\"code\":1240}}}";
+            String wapiShower04="{\"current\":{\"temp_c\":30,\"precip_mm\":0.4,"
+                +"\"condition\":{\"text\":\"Light rain shower\",\"code\":1240}}}";
+            eq("wapi shower 0mm no rain",
+                WeatherProviders.weatherApiParts(wapiShower0).get("rain"),"No rain");
+            eq("wapi shower 0.1mm no rain trace",
+                WeatherProviders.weatherApiParts(wapiShower01).get("rain"),
+                "No rain (0.1mm)");
+            eq("wapi shower 0.4mm rains with mm",
+                WeatherProviders.weatherApiParts(wapiShower04).get("rain"),
+                "Light rain shower 0.4mm");
+            String owmNoRainField="{\"weather\":[{\"id\":500,"
+                +"\"description\":\"light rain\"}],\"main\":{\"temp\":30}}";
+            String owmRain05="{\"weather\":[{\"id\":500,"
+                +"\"description\":\"light rain\"}],\"main\":{\"temp\":30},"
+                +"\"rain\":{\"1h\":0.5}}";
+            eq("owm light rain missing rain field no rain",
+                WeatherProviders.owmParts(owmNoRainField,"").get("rain"),"No rain");
+            eq("owm light rain 0.5mm rains with mm",
+                WeatherProviders.owmParts(owmRain05,"").get("rain"),
+                "Light rain 0.5mm");
+            ok("mm formatting clean",
+                WeatherProviders.formatMm(0.08).equals("0.08mm")
+                &&WeatherProviders.formatMm(0.8).equals("0.8mm")
+                &&WeatherProviders.formatMm(3.2).equals("3.2mm")
+                &&WeatherProviders.formatMm(1.0).equals("1mm")
+                &&WeatherProviders.formatMm(0.0).equals("")
+                &&WeatherProviders.formatMm(null).equals("")
+                &&WeatherProviders.rainText("Light rain",0.8)
+                    .equals("Light rain 0.8mm")
+                &&WeatherProviders.rainText("Light rain",0.08)
+                    .equals("No rain (0.08mm)")
+                &&WeatherProviders.rainText("Light rain",0.0)
+                    .equals("No rain")
+                &&WeatherProviders.rainText("Light rain",null)
+                    .equals("No rain"));
+            ok("openmeteo rain text mm",
+                Broadcast.formatConditions(all,
+                  "{\"current\":{\"temperature_2m\":30,\"rain\":0.8,"
+                  +"\"precipitation\":0.8,\"weather_code\":61}}","")
+                  .contains("Light rain 0.8mm")
+                &&Broadcast.formatConditions(all,
+                  "{\"current\":{\"temperature_2m\":30,\"rain\":0.08,"
+                  +"\"precipitation\":0.08,\"weather_code\":55}}","")
+                  .contains("No rain (0.08mm)"));
+            ok("raw rain logs no key",
+                WeatherProviders.weatherApiRawLog(wapiShower04)
+                    .contains("provider=weatherapi")
+                &&WeatherProviders.weatherApiRawLog(wapiShower04)
+                    .contains("precipMm=0.4")
+                &&WeatherProviders.weatherApiRawLog(wapiShower04)
+                    .contains("raining=true")
+                &&WeatherProviders.owmRawLog(owmNoRainField)
+                    .contains("provider=openweathermap")
+                &&WeatherProviders.owmRawLog(owmNoRainField)
+                    .contains("raining=false")
+                &&!WeatherProviders.weatherApiRawLog(wapiShower04)
+                    .contains("key="));
+            ok("bc anim allowed background screen on",
+                BackgroundCpu.broadcastAnimationAllowed(true,"Flip")
+                &&BackgroundCpu.broadcastAnimationAllowed(true,"Random")
+                &&!BackgroundCpu.broadcastAnimationAllowed(true,"None")
+                &&!BackgroundCpu.broadcastAnimationAllowed(false,"Flip")
+                &&!BackgroundCpu.broadcastAnimationAllowed(true,null)
+                &&!BackgroundCpu.animationsAllowed(false,false));
             eq("provider auto both keys",
                 WeatherProviders.providerOrder("auto",true,true).toString(),
                 "[weatherapi, openweathermap, openmeteo]");
@@ -3635,7 +3705,7 @@ public class DebugTests {
                 ok("v1115 bg cpu wired",
                     svc.contains("BackgroundCpu.tickIntervalMs")
                     &&svc.contains("stopBackgroundAnimations")
-                    &&svc.contains("animation off (background CPU policy)")
+                    &&svc.contains("broadcastAnimationAllowed(screenOn")
                     &&main.contains("appForegroundChanged(false)")
                     &&main.contains("appForegroundChanged(true)"));
                 // Phase 1 review fixes
