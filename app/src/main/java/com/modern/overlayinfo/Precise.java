@@ -91,13 +91,24 @@ final class Precise {
         if (!accessRefreshing.compareAndSet(false, true)) return;
         if (!Exec.io(() -> {
             try {
-                cachedRootUsable =
+                boolean prevRoot = cachedRootUsable;
+                boolean prevShizuku = cachedShizukuGranted;
+                boolean newRoot =
                         RootHelper.usableFromPrefs(ctxRef);
-                cachedShizukuGranted =
+                boolean newShizuku =
                         masterEnabled && ShizukuHelper.granted();
+                cachedRootUsable = newRoot;
+                cachedShizukuGranted = newShizuku;
                 accessCacheAt = System.currentTimeMillis();
-                Runnable r = onUpdate;
-                if (r != null) r.run();
+                // Only notify on a real access change (else this
+                // wakes the overlay every 5s, bypassing the 10s
+                // background policy), and on the main thread:
+                // onUpdate touches UI views directly.
+                if (newRoot != prevRoot || newShizuku != prevShizuku) {
+                    Runnable r = onUpdate;
+                    if (r != null)
+                        new Handler(Looper.getMainLooper()).post(r);
+                }
             } finally { accessRefreshing.set(false); }
         })) accessRefreshing.set(false);
     }
