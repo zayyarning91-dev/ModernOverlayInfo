@@ -9,8 +9,8 @@ import java.util.List;
 final class Changelog {
     /** Single version constant (manual build has no BuildConfig):
      *  build.sh VERSION_NAME must match this; the HTTP User-Agent
-     *  and Settings version derive from the same release. build.sh VERSION_CODE 89. */
-    static final String CURRENT_VERSION = "1.10.17-stable";
+     *  and Settings version derive from the same release. build.sh VERSION_CODE 90. */
+    static final String CURRENT_VERSION = "1.10.18-stable";
     static final class Entry {
         final String version;
         final String[] changes;
@@ -21,6 +21,10 @@ final class Changelog {
 
     static final Entry[] ENTRIES = {
         new Entry("v" + CURRENT_VERSION,
+            "Overlay windows no longer do a redundant layout update right after being added (hardware-acceleration flag WindowManager adds itself no longer counts as a change)",
+            "Lyrics frame cheaper still: playback state is cached and song position extrapolated between callbacks instead of Binder IPC every frame, so background lyrics CPU drops further",
+            "Debug trim log breaks down blob size per file, and an already-oversized lyrics cache is pruned on app start, not only on the next write"),
+        new Entry("v1.10.17-stable",
             "Lyrics CPU fix (from real-device debug log): in background the lyrics frame loop throttles from ~30fps to 160ms animated / 500ms static, unchanged frames no longer rebuild spans or call setText, and per-frame MediaSession/settings IPC is cached -- foreground karaoke stays smooth",
             "Lyrics cache slimmed: only playback data is stored (no duplicate plain text or empty fields), with a 64KB per-entry and 256KB total cap, oldest evicted -- fixes the cache blob jumping to 366KB after a lyrics load",
             "Overlay debug: window update logs now show alpha and flags diffs so no-op-looking updates explain themselves; geometry updates still fire only on real change"),
