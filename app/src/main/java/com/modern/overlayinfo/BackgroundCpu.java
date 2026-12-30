@@ -1,0 +1,68 @@
+package com.modern.overlayinfo;
+
+/** Background CPU policy (owner v1.10.15, approved plan):
+ *  while the app UI is NOT foreground (overlay over other
+ *  apps), tick at most every 10s, label/broadcast/offline
+ *  animations OFF, broadcast rotation slower, and the
+ *  auxiliary wakeup loops (auto-mode check, tick watchdog)
+ *  relaxed too. Target: backgroundCpuAvg under 1%.
+ *  Foreground behaviour is unchanged. Gaming mode keeps its
+ *  own fast interval (FPS/frametime labels are the point of
+ *  that mode and it only runs while a game is foreground);
+ *  lyrics timing also keeps its fast loop while a lyric is
+ *  actually showing. Pure functions, JVM-tested. */
+final class BackgroundCpu {
+    private BackgroundCpu() {}
+
+    static final int BG_TICK_MS = 10000;
+    static final long BG_AUTO_CHECK_MS = 2000;
+    static final long BG_WATCHDOG_MS = 5000;
+    static final long FG_AUTO_CHECK_MS = 500;
+    static final long FG_WATCHDOG_MS = 1000;
+
+    /** Effective overlay tick interval. */
+    static int tickIntervalMs(int modeIntervalMs, boolean foreground,
+            boolean gaming) {
+        int mode = Math.max(500, modeIntervalMs);
+        if (foreground || gaming) return mode;
+        return Math.max(BG_TICK_MS, mode);
+    }
+    /** Label/broadcast/offline animations run only while the
+     *  app UI is foreground, or for an explicit user Preview
+     *  (tapped in Settings, so foreground by construction). */
+    static boolean animationsAllowed(boolean foreground,
+            boolean preview) {
+        return foreground || preview;
+    }
+    /** Broadcast rotation delay: doubled in background with a
+     *  15s floor, capped at 60s so a long rolling headline
+     *  does not sit stale for minutes. */
+    static long broadcastDelayMs(long baseDelayMs,
+            boolean foreground) {
+        if (foreground) return Math.max(0, baseDelayMs);
+        return Math.min(60000L,
+                Math.max(15000L, baseDelayMs * 2));
+    }
+    static long autoCheckDelayMs(boolean foreground) {
+        return foreground ? FG_AUTO_CHECK_MS : BG_AUTO_CHECK_MS;
+    }
+    static long watchdogDelayMs(boolean foreground) {
+        return foreground ? FG_WATCHDOG_MS : BG_WATCHDOG_MS;
+    }
+    /** Debug one-liner for the active policy. */
+    static String describe(boolean foreground, int modeIntervalMs,
+            boolean gaming) {
+        return "bg-cpu policy state="
+                + (foreground ? "foreground" : "background")
+                + " tickMs=" + tickIntervalMs(modeIntervalMs,
+                        foreground, gaming)
+                + " animations="
+                + (animationsAllowed(foreground, false)
+                        ? "on" : "off")
+                + " broadcastDelayFactor="
+                + (foreground ? "1x" : "2x(min15s)")
+                + " autoCheckMs=" + autoCheckDelayMs(foreground)
+                + " watchdogMs=" + watchdogDelayMs(foreground)
+                + (gaming ? " gaming-exempt" : "");
+    }
+}

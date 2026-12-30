@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phase 3 (audit finding 6): API keys (lyrics_key_*) and the root
+     grant state live in the modern_overlay_info prefs file, and
+     debug.log + blob history (lyrics cache, daily/power/session
+     history, incl. corrupt-quarantine copies) live in filesDir.
+     None of that may leave the phone via cloud backup or device
+     transfer. Settings move via the in-app export instead, which
+     already excludes keys and grant state. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="modern_overlay_info.xml" />
+        <exclude domain="file" path="." />
+        <exclude domain="file" path="debug.log" />
+        <exclude domain="file" path="lyrics_cache.json" />
+        <exclude domain="file" path="daily_totals.json" />
+        <exclude domain="file" path="power_history.json" />
+        <exclude domain="file" path="session_history.json" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="modern_overlay_info.xml" />
+        <exclude domain="file" path="." />
+        <exclude domain="file" path="debug.log" />
+        <exclude domain="file" path="lyrics_cache.json" />
+        <exclude domain="file" path="daily_totals.json" />
+        <exclude domain="file" path="power_history.json" />
+        <exclude domain="file" path="session_history.json" />
+    </device-transfer>
+</data-extraction-rules>

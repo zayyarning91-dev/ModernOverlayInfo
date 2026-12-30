@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Collapsed charging notification (v1.9.8 fix): user screenshots
+     proved v1.9.7's big internal plug icon stole width and
+     auto-size did not shrink on RedMagicOS, truncating both
+     lines. Approved image: NO big internal icon (system small
+     icon already shown), full-width text, FIXED smaller fonts
+     sized to fit, no auto-size reliance:
+       title 13sp bold "100% \u00b7 Charging \u00b7 5.9W \u00b7 Charging mode"
+       detail 11sp "PD PPS 8.64V 1.12A \u00b7 10W \u00b7 34\u00b0C \u00b7 Max 45W"
+     Temp and Max kept. Framework views only; theme colours. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/notif_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="52dp"
+    android:orientation="vertical"
+    android:gravity="center_vertical"
+    android:paddingStart="2dp"
+    android:paddingEnd="8dp"
+    android:paddingTop="6dp"
+    android:paddingBottom="6dp">
+
+    <TextView
+        android:id="@+id/notif_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:singleLine="true"
+        android:ellipsize="end"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:textColor="?android:attr/textColorPrimary" />
+
+    <TextView
+        android:id="@+id/notif_detail"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:singleLine="true"
+        android:ellipsize="end"
+        android:textSize="11sp"
+        android:textColor="?android:attr/textColorSecondary" />
+</LinearLayout>

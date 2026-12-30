@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pre-Android-12 Auto Backup rules; same exclusions as
+     data_extraction_rules.xml: prefs (API keys + root grant),
+     debug.log and blob history never leave the phone. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="modern_overlay_info.xml" />
+    <exclude domain="file" path="." />
+    <exclude domain="file" path="debug.log" />
+    <exclude domain="file" path="lyrics_cache.json" />
+    <exclude domain="file" path="daily_totals.json" />
+    <exclude domain="file" path="power_history.json" />
+    <exclude domain="file" path="session_history.json" />
+</full-backup-content>

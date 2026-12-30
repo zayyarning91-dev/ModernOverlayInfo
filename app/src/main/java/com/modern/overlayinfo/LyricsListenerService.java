@@ -1,0 +1,50 @@
+package com.modern.overlayinfo;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.service.notification.NotificationListenerService;
+import android.service.notification.StatusBarNotification;
+
+/** Notification-access anchor for MediaSessionManager.getActiveSessions
+ *  (lyrics label). Reads no notification content; the system requires a
+ *  declared listener component before active media sessions are visible.
+ *  Master OFF (v1.8.1): unbinds so no media-session listening at all;
+ *  callbacks are also gated in case the system rebinds it. */
+public class LyricsListenerService extends NotificationListenerService {
+    // Written on the listener thread, read from UI/settings threads.
+    private static volatile LyricsListenerService instance;
+
+    @Override public void onListenerConnected() {
+        instance = this;
+        if (!Lyrics.masterOn(this)) {
+            try { requestUnbind(); } catch (Throwable ignored) {}
+        }
+    }
+    @Override public void onListenerDisconnected() {
+        if (instance == this) instance = null;
+    }
+    /** Stop listening completely (master OFF). */
+    static void unbind() {
+        LyricsListenerService s = instance;
+        if (s != null) {
+            try { s.requestUnbind(); } catch (Throwable ignored) {}
+        }
+    }
+    /** Resume listening (master ON). No-op without notification
+     *  access granted by the user in system settings. */
+    static void rebind(Context ctx) {
+        if (ctx == null || !Lyrics.hasNotificationAccess(ctx)) return;
+        try {
+            requestRebind(new ComponentName(ctx,
+                    LyricsListenerService.class));
+        } catch (Throwable ignored) {}
+    }
+    @Override public void onNotificationPosted(StatusBarNotification sbn) {
+        if (!Lyrics.masterOn(this)) return; // zero lyric work OFF
+        OverlayService.refreshNow(); // song may have changed
+    }
+    @Override public void onNotificationRemoved(StatusBarNotification sbn) {
+        if (!Lyrics.masterOn(this)) return;
+        OverlayService.refreshNow();
+    }
+}

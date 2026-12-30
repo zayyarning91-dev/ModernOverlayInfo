@@ -1,0 +1,8 @@
+# Signing material: never commit/share (same-cert update risk)
+*.keystore
+*.jks
+private-signing/
+# Build outputs
+build/
+*.apk
+*.idsig

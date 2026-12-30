@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icon A (approved sample): overlay text lines + peach bolt on dark plum -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- translucent overlay panel -->
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.10"
+        android:strokeColor="#FFFFFF" android:strokeAlpha="0.35" android:strokeWidth="1.2"
+        android:pathData="M27,34 h46 a7,7 0 0 1 7,7 v26 a7,7 0 0 1 -7,7 h-46 a7,7 0 0 1 -7,-7 v-26 a7,7 0 0 1 7,-7 Z"/>
+    <!-- dots + text lines -->
+    <path android:fillColor="#FFFFFF" android:pathData="M30,42.5 a2,2 0 1 0 0.01,0 Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M37,40.6 h34 a1.9,1.9 0 0 1 0,3.8 h-34 a1.9,1.9 0 0 1 0,-3.8 Z"/>
+    <path android:fillColor="#7CE8C3" android:pathData="M30,51.5 a2,2 0 1 0 0.01,0 Z"/>
+    <path android:fillColor="#7CE8C3" android:pathData="M37,49.6 h27 a1.9,1.9 0 0 1 0,3.8 h-27 a1.9,1.9 0 0 1 0,-3.8 Z"/>
+    <path android:fillColor="#7CE8C3" android:pathData="M30,60.5 a2,2 0 1 0 0.01,0 Z"/>
+    <path android:fillColor="#7CE8C3" android:pathData="M37,58.6 h20 a1.9,1.9 0 0 1 0,3.8 h-20 a1.9,1.9 0 0 1 0,-3.8 Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M30,69.5 a2,2 0 1 0 0.01,0 Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M37,67.6 h13 a1.9,1.9 0 0 1 0,3.8 h-13 a1.9,1.9 0 0 1 0,-3.8 Z"/>
+    <!-- peach bolt overlapping panel -->
+    <path android:fillColor="#FFB59A"
+        android:pathData="M74,50 L58,74 L67,74 L61,90 L82,62 L71,62 Z"/>
+    <path android:fillColor="#7CE8C3" android:pathData="M78,48 a2.4,2.4 0 1 0 0.01,0 Z"/>
+</vector>
