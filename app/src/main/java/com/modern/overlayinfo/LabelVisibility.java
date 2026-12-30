@@ -3,7 +3,7 @@ package com.modern.overlayinfo;
 /** Per-label visibility condition (v1.5.2-beta), pure/JVM-testable.
  *  Every one of the 40 labels can hide itself by condition; hidden means
  *  only its own overlay window is removed (group closes the gap, other
- *  labels stay still). Shizuku hiding and the Network >10KB/s rule apply
+ *  labels stay still). Shizuku hiding and the Network >=30KB/s rule apply
  *  in addition to this condition. */
 final class LabelVisibility {
     static final String ALWAYS = "always";

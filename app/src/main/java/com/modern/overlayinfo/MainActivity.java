@@ -2476,7 +2476,7 @@ public class MainActivity extends Activity {
     }
 
     /** Editor row value: Network still shows its value here (with a hidden
-     *  note) even though overlay/preview hide it at/below 10KB/s. */
+     *  note) even though overlay/preview hide it below 30KB/s. */
     String editorValue(String id, Battery b, boolean granted) {
         Labels.Def def = Labels.BY_ID.get(id);
         if (def != null && def.precise) {
@@ -2491,7 +2491,7 @@ public class MainActivity extends Activity {
         String v = metrics.value(id, b);
         if ("network".equals(id)
                 && !Battery.networkVisible(Battery.networkTotalBps()))
-            v += " \u00b7 hidden <10KB/s";
+            v += " \u00b7 hidden <30KB/s";
         String reason = metrics.hiddenReason(id, b, v);
         if (reason != null) v += " \u00b7 " + reason;
         return v;
@@ -3990,7 +3990,7 @@ public class MainActivity extends Activity {
             String now = reason != null ? "Now: " + reason : "Now: visible";
             if ("network".equals(id)
                     && !Battery.networkVisible(Battery.networkTotalBps()))
-                now += " · also hidden <10KB/s";
+                now += " · also hidden <30KB/s";
             if (def.precise && !store.preciseGranted())
                 now += store.shizukuEnabled()
                         ? " · Shizuku/Root required"

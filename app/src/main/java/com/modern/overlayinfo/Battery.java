@@ -129,31 +129,44 @@ final class Battery {
     private static String lastNet = "↓0B/s ↑0B/s";
     private static String lastNetCombined = "0B/s";
     private static double lastNetTotalBps = 0;
-    /** Network label visibility: hidden completely at/below 10KB/s total
-     *  (10240 B/s), shown only above it (owner rule 2026-12-25). */
-    static final double NETWORK_SHOW_ABOVE_BPS = 10240;
+    /** Network label visibility: shown only at/above 30KB/s total
+     *  (30720 B/s), hidden below it (owner spec v1.10.23). The
+     *  exact HIDDEN/SHOWN sampling state machine lives in
+     *  NetworkStateMachine + OverlayService.networkFastLoop:
+     *  hidden probes wait 3s then sample a true 1s delta, shown
+     *  checks every 1s and hides immediately below threshold
+     *  (no hide debounce). */
+    static final double NETWORK_SHOW_ABOVE_BPS =
+            NetworkStateMachine.THRESHOLD_BPS;
     static boolean networkVisible(double totalBps) {
-        return totalBps > NETWORK_SHOW_ABOVE_BPS;
+        return NetworkStateMachine.atOrAboveThreshold(totalBps);
     }
-    // Anti-flap debounce (v1.6.1): show immediately above 10KB/s, hide
-    // only after 3s continuously at/below it, so traffic hovering at the
-    // threshold does not add/remove the label every tick (flashing).
-    private static long networkBelowSince = 0;
-    private static boolean networkShown = false;
-    static boolean networkVisibleDebounced(double totalBps, long nowMs) {
-        if (totalBps > NETWORK_SHOW_ABOVE_BPS) {
-            networkShown = true; networkBelowSince = 0; return true;
-        }
-        if (!networkShown) return false;
-        if (networkBelowSince == 0) networkBelowSince = nowMs;
-        if (nowMs - networkBelowSince >= 3000) {
-            networkShown = false; networkBelowSince = 0; return false;
-        }
-        return true; // grace period
+    // Published state-machine result for the mode tick / preview:
+    // the tick must neither sample TrafficStats for the network
+    // label nor second-guess visibility, or it would average the
+    // true 1s value and fight the state machine. The loop owns
+    // its own baseline snapshots; editor rows may still sample
+    // Battery.network() separately without disturbing it.
+    private static volatile boolean networkMachineShown = false;
+    private static volatile String networkMachineSplit = "↓0B/s ↑0B/s";
+    private static volatile String networkMachineCombined = "0B/s";
+    private static volatile double networkMachineBps = 0;
+    static void publishNetworkMachine(boolean shown, double rxBps,
+            double txBps) {
+        networkMachineShown = shown;
+        networkMachineBps = rxBps + txBps;
+        networkMachineSplit = "↓" + rate(rxBps) + " ↑" + rate(txBps);
+        networkMachineCombined = rate(rxBps + txBps);
     }
-    static void resetNetworkDebounceForTest() {
-        networkBelowSince = 0; networkShown = false;
+    static void clearNetworkMachine() {
+        networkMachineShown = false;
+        networkMachineBps = 0;
     }
+    static boolean networkMachineShown() { return networkMachineShown; }
+    static String networkMachineText(boolean combine) {
+        return combine ? networkMachineCombined : networkMachineSplit;
+    }
+    static double networkMachineBps() { return networkMachineBps; }
     private static long lastTrafficCheckAt = 0;
     /** Only a real sleep/screen-off gap resets the baseline. The
      *  old 10s cutoff fired on almost every 10s background tick

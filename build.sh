@@ -10,8 +10,8 @@
 # whoever holds it can sign same-certificate updates.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION_CODE=94
-VERSION_NAME=1.10.22-stable
+VERSION_CODE=95
+VERSION_NAME=1.10.23-stable
 TC="$HOME/workspace/toolchain"
 # Toolchain first; else existing JAVA_HOME/ANDROID_HOME; else common SDKs.
 if [ -x "$TC/jdk-17.0.21.1+2/bin/javac" ]; then

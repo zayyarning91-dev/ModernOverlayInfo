@@ -9,8 +9,8 @@ import java.util.List;
 final class Changelog {
     /** Single version constant (manual build has no BuildConfig):
      *  build.sh VERSION_NAME must match this; the HTTP User-Agent
-     *  and Settings version derive from the same release. build.sh VERSION_CODE 94. */
-    static final String CURRENT_VERSION = "1.10.22-stable";
+     *  and Settings version derive from the same release. build.sh VERSION_CODE 95. */
+    static final String CURRENT_VERSION = "1.10.23-stable";
     static final class Entry {
         final String version;
         final String[] changes;
@@ -21,6 +21,9 @@ final class Changelog {
 
     static final Entry[] ENTRIES = {
         new Entry("v" + CURRENT_VERSION,
+            "Network label state machine: threshold is now 30KB/s -- hidden waits 3s, samples a true 1-second speed, shows immediately at/above 30KB/s; while shown it checks every 1s and hides immediately below 30KB/s with its hide animation (also in background), no hide debounce",
+            "Network measurement is always a true 1-second delta from its own snapshots, so the mode tick can no longer average or disturb it"),
+        new Entry("v1.10.22-stable",
             "Network label now shows true real-time 1-second speed: a lightweight 1s loop updates only the network label (foreground and background), so short MB/s bursts no longer average down to KB/s over the 5s/10s mode tick",
             "Fixed background network speed resetting to 0: the stale-sample cutoff is now 60s instead of 10s, which fired on almost every 10s background tick",
             "Network show/hide animation geometry updates throttled to 50ms to cut WindowManager churn (transform still every frame)"),

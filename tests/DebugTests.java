@@ -28,8 +28,8 @@ public class DebugTests {
         eq("rate B",Battery.rate(500),"500B/s");
         eq("duration",Battery.duration(65),"1h 05m");
         eq("separator 8",Metrics.separator(8),"   ");
-        ok("network hidden at 10KB",!Battery.networkVisible(10240));
-        ok("network shown above 10KB",Battery.networkVisible(10241));
+        ok("network hidden below 30KB",!Battery.networkVisible(30719));
+        ok("network shown at 30KB",Battery.networkVisible(30720));
         eq("41 labels",Labels.ALL.size(),41);
         eq("10 precise",(int)Labels.ALL.stream().filter(d->d.precise).count(),10);
         eq("migrate dedupe",Labels.migrateList(Arrays.asList("voltage","current","net_down","download","bogus")),
@@ -320,15 +320,57 @@ public class DebugTests {
         eq("debug ring cap",DebugLog.size(),500);
         DebugLog.clear();
         eq("debug clear",DebugLog.size(),1);
-        // Network debounce: show fast, hide after 3s below
-        Battery.resetNetworkDebounceForTest();
-        ok("net debounce hidden idle",!Battery.networkVisibleDebounced(0,1000));
-        ok("net debounce show",Battery.networkVisibleDebounced(20000,2000));
-        ok("net debounce grace",Battery.networkVisibleDebounced(0,3000));
-        ok("net debounce grace2",Battery.networkVisibleDebounced(0,5000));
-        ok("net debounce hide after 3s",!Battery.networkVisibleDebounced(0,6001));
-        ok("net pure rule unchanged",Battery.networkVisible(10241)
-            &&!Battery.networkVisible(10240));
+        // Network state machine (v1.10.23): 30KB/s, HIDDEN waits
+        // 3s then samples 1s, SHOWN checks 1s, hide immediate.
+        ok("net threshold 30720",
+            Battery.NETWORK_SHOW_ABOVE_BPS==30720
+            && NetworkStateMachine.THRESHOLD_BPS==30720);
+        ok("net hidden waits 3s",
+            NetworkStateMachine.nextDelayMs(
+                NetworkStateMachine.Phase.HIDDEN_WAIT)==3000);
+        ok("net hidden baseline then sample 1s",
+            NetworkStateMachine.nextPhase(
+                NetworkStateMachine.Phase.HIDDEN_WAIT,0)
+                ==NetworkStateMachine.Phase.HIDDEN_SAMPLE
+            && NetworkStateMachine.nextDelayMs(
+                NetworkStateMachine.Phase.HIDDEN_SAMPLE)==1000);
+        ok("net hidden below 30KB stays hidden waits 3s",
+            NetworkStateMachine.nextPhase(
+                NetworkStateMachine.Phase.HIDDEN_SAMPLE,30719)
+                ==NetworkStateMachine.Phase.HIDDEN_WAIT
+            && NetworkStateMachine.nextDelayMs(
+                NetworkStateMachine.Phase.HIDDEN_WAIT)==3000);
+        ok("net hidden at 30KB shows next check 1s",
+            NetworkStateMachine.nextPhase(
+                NetworkStateMachine.Phase.HIDDEN_SAMPLE,30720)
+                ==NetworkStateMachine.Phase.SHOWN
+            && NetworkStateMachine.nextDelayMs(
+                NetworkStateMachine.Phase.SHOWN)==1000
+            && NetworkStateMachine.isShown(
+                NetworkStateMachine.Phase.SHOWN));
+        ok("net shown stays shown above 30KB",
+            NetworkStateMachine.nextPhase(
+                NetworkStateMachine.Phase.SHOWN,50000)
+                ==NetworkStateMachine.Phase.SHOWN);
+        ok("net shown hides immediately below 30KB no debounce",
+            NetworkStateMachine.nextPhase(
+                NetworkStateMachine.Phase.SHOWN,30719)
+                ==NetworkStateMachine.Phase.HIDDEN_WAIT
+            && !NetworkStateMachine.isShown(
+                NetworkStateMachine.Phase.HIDDEN_WAIT));
+        ok("net hide anim allowed background",
+            NetworkStateMachine.allowBackgroundAnim(
+                "network",false,true,false,false));
+        ok("net show anim allowed background",
+            NetworkStateMachine.allowBackgroundAnim(
+                "network",true,true,false,false));
+        ok("other bg anims remain off",
+            !NetworkStateMachine.allowBackgroundAnim(
+                "power",false,true,false,false)
+            && !NetworkStateMachine.allowBackgroundAnim(
+                "network",false,false,false,false)
+            && NetworkStateMachine.allowBackgroundAnim(
+                "power",false,true,true,false));
         // --- v1.6.2-beta flashing fix 2 (owner log) ---
         ok("anim cooldown first",FlashFix.valueAnimAllowed(0,1000));
         ok("anim cooldown blocked 1s",!FlashFix.valueAnimAllowed(1000,2000));
@@ -559,13 +601,13 @@ public class DebugTests {
         ok("gate both off hidden",!Store.preciseAvailable(false,true,false,true));
         ok("gate on not granted",!Store.preciseAvailable(true,false,true,false));
         // Changelog: latest first, current version present.
-        eq("changelog latest",Changelog.latestVersion(),"v1.10.22-stable");
+        eq("changelog latest",Changelog.latestVersion(),"v1.10.23-stable");
         ok("changelog has 1.6.7",Changelog.hasVersion("1.6.7-beta"));
         ok("changelog has 1.6.6",Changelog.hasVersion("1.6.6-beta"));
         ok("changelog has 1.6.5",Changelog.hasVersion("v1.6.5-beta"));
         ok("changelog has 1.6.4",Changelog.hasVersion("v1.6.4-beta"));
         ok("changelog newest first",Changelog.entries().get(0).version
-            .equals("v1.10.22-stable") && Changelog.entries().size()>=5);
+            .equals("v1.10.23-stable") && Changelog.entries().size()>=5);
         // Notification: short collapsed, separate expanded lines, honest.
         NotificationText.Result nr=NotificationText.charging(96,"AC",
             "PD PPS 8.67V 1.24A \u00b7 11W","8.67V-1.24A \u00b7 11W",
@@ -783,7 +825,7 @@ public class DebugTests {
             &&Changelog.hasVersion("1.9.3-stable")
             &&Changelog.hasVersion("1.9.2-stable")
             &&Changelog.hasVersion("1.9.1-beta")
-            &&Changelog.latestVersion().equals("v1.10.22-stable"));
+            &&Changelog.latestVersion().equals("v1.10.23-stable"));
         try {
             String sess=new String(java.nio.file.Files.readAllBytes(
                 java.nio.file.Paths.get("app/src/main/java/com/modern/overlayinfo/Sessions.java")),"UTF-8");
@@ -2648,7 +2690,7 @@ public class DebugTests {
                     .contains("CLOCK_TICK"));
             ok("r8 opt-in",build6.contains("MOI_R8")
                 &&build6.contains("proguard-rules.pro"));
-            ok("version code 94",build6.contains("VERSION_CODE=94"));
+            ok("version code 95",build6.contains("VERSION_CODE=95"));
         } catch (Exception e) { ok("phase6 source readable",false); }
 
         // ---- v1.9.1: compact pill / switch tap / memory trim ----
@@ -2727,10 +2769,10 @@ public class DebugTests {
                     main192.contains("lyricsMasterListener")
                     &&main192.contains("registerOnSharedPreferenceChangeListener")
                     &&main192.contains("refreshLyricsMasterRow"));
-                ok("stable naming",build192.contains("VERSION_NAME=1.10.22-stable")
-                    &&build192.contains("VERSION_CODE=94")
+                ok("stable naming",build192.contains("VERSION_NAME=1.10.23-stable")
+                    &&build192.contains("VERSION_CODE=95")
                     &&build192.contains("ModernOverlayInfo-stable.apk")
-                    &&Changelog.CURRENT_VERSION.equals("1.10.22-stable"));
+                    &&Changelog.CURRENT_VERSION.equals("1.10.23-stable"));
             } catch (Exception e) { ok("v192 source readable",false); }
         }
         // ---- v1.9.3-stable: Overlay switch/QS both-way sync ----
@@ -3734,7 +3776,7 @@ public class DebugTests {
                     &&!bat22.contains("now - lastNetAt > 10000"));
                 ok("network fast loop 1s gated",
                     svc22.contains("networkFastLoop")
-                    &&svc22.contains("handler.postDelayed(this, 1000)")
+                    &&svc22.contains("handler.postDelayed(this, delay)")
                     &&svc22.contains("stopNetworkFastLoop();"));
                 ok("network anim geometry 50ms",
                     svc22.contains("\"network\".equals(w.id) ? 50 : 33"));

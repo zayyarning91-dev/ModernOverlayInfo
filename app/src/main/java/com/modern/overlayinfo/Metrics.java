@@ -253,7 +253,9 @@ final class Metrics {
         return v;
     }
     /** Visible segments: precise labels only with grant + real data;
-     *  Network hidden completely at/below 10KB/s total traffic. */
+     *  Network hidden completely below 30KB/s total traffic;
+     *  visibility/text come from the network state machine
+     *  (true 1s samples), never sampled here. */
     List<Seg> segments(Store.Mode mode, Battery b) {
         ensurePrecise(mode, b, null);
         return segmentsEnsured(mode, b);
@@ -281,10 +283,11 @@ final class Metrics {
                                 b.pluggedIn(), b.pct, Double.NaN)))
                     continue;
                 if ("network".equals(id)
-                        && !Battery.networkVisibleDebounced(
-                                Battery.networkTotalBps(),
-                                System.currentTimeMillis())) continue;
-                String v = valueRefreshed(id, b);
+                        && !Battery.networkMachineShown()) continue;
+                String v = "network".equals(id)
+                        ? Battery.networkMachineText(
+                                store.getBool("combine_traffic", false))
+                        : valueRefreshed(id, b);
                 if (v == null || v.isEmpty()) continue;
                 // Per-label visibility condition (all 40 labels); hidden
                 // removes only this segment/window, others stay still.

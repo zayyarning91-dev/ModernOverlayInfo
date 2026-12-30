@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Pure segment-diff logic for the overlay (JVM-testable).
- *  The Network label appears/disappears at the 10KB/s threshold; when that
+ *  The Network label appears/disappears at the 30KB/s threshold; when that
  *  is the ONLY change, the overlay must add/remove just that one segment
  *  (barrel-roll) without redrawing or moving the other labels. */
 final class SegmentDiff {
