@@ -9,8 +9,8 @@ import java.util.List;
 final class Changelog {
     /** Single version constant (manual build has no BuildConfig):
      *  build.sh VERSION_NAME must match this; the HTTP User-Agent
-     *  and Settings version derive from the same release. build.sh VERSION_CODE 87. */
-    static final String CURRENT_VERSION = "1.10.15-stable";
+     *  and Settings version derive from the same release. build.sh VERSION_CODE 88. */
+    static final String CURRENT_VERSION = "1.10.16-stable";
     static final class Entry {
         final String version;
         final String[] changes;
@@ -21,6 +21,11 @@ final class Changelog {
 
     static final Entry[] ENTRIES = {
         new Entry("v" + CURRENT_VERSION,
+            "Code-review fixes Phase 1: disabled means zero work -- lyrics notifications only for media and only when a lyric can show, lyrics loop stops with no lyric/screen off, Broadcast OFF/conditions OFF do no location or migration work, network fetches on their own thread with holiday backoff",
+            "Phase 2 security and data honesty: news links open http/https only; PD label never mixes live with max/contract (max/contract labelled as such), charger live from log marked (log) and only 30s fresh, battery watts shows --W when voltage is unknown",
+            "Phase 3 performance: precise values read lock-free from a snapshot (no Shizuku IPC on the main thread), fewer allocations in hot paths, Shizuku installed state no longer stale; access-cache refresh notifies only on real change, on the main thread",
+            "Debug log upgrade: exported log now includes active state, gating counters proving disabled features do zero work, executor health, data-honesty snapshot and overlay state; Clear resets the counters for a clean measurement window"),
+        new Entry("v1.10.15-stable",
             "Background CPU saver: while the app is not open, overlay tick slows to 10s, label/broadcast/offline-dish animations and marquee rolling turn OFF (values still update, they just snap), and Broadcast rotation runs twice as slow -- target background CPU under 1%",
             "Auto-mode check and tick watchdog also relax in background (500ms/1s to 2s/5s); opening the app restores full speed instantly. Gaming mode and showing lyrics keep their fast timing",
             "Debug log records the active bg-cpu policy on every foreground/background flip"),
