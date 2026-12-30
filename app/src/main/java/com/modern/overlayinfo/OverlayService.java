@@ -356,6 +356,7 @@ public class OverlayService extends Service {
             autoCheckRunning = false;
             if (destroyed || !screenOn || chargeOnly
                     || !store.overlayOn() || !store.autoMode()) return;
+            DebugCounters.autoCheckTicks.incrementAndGet();
             try {
                 Battery b = new Battery(OverlayService.this);
                 notePlugState(b);
@@ -429,6 +430,7 @@ public class OverlayService extends Service {
             long now = SystemClock.elapsedRealtime();
             if (!tickRunning && FlashFix.tickOverdue(
                     lastTickAtMs, now, lastTickIntervalMs)) {
+                DebugCounters.watchdogRecovers.incrementAndGet();
                 DebugLog.log("OVERLAY", "tick watchdog recover"
                         + " lastTickAgoMs=" + (now - lastTickAtMs)
                         + " intervalMs=" + lastTickIntervalMs
@@ -475,6 +477,39 @@ public class OverlayService extends Service {
         if (s == null || s.destroyed) return false;
         LabelWindow w = s.windows.get("lyrics");
         return w != null && w.added;
+    }
+    /** Export-time sync of live (non-counter) debug state. */
+    static void syncDebugState() {
+        OverlayService s = instance;
+        DebugCounters.lyricsCurrentlyRunning =
+                s != null && !s.destroyed && s.lyricsFastRunning;
+    }
+    static boolean debugChargeOnly() {
+        OverlayService s = instance;
+        return s != null && !s.destroyed && s.chargeOnly;
+    }
+    static boolean debugScreenOn() {
+        OverlayService s = instance;
+        return s == null || s.destroyed || s.screenOn;
+    }
+    /** Export-time overlay/leak snapshot: window IDs only,
+     *  never label text values. */
+    static String debugOverlayState() {
+        OverlayService s = instance;
+        if (s == null || s.destroyed)
+            return "windowCount=0 windowOrderIds=[]"
+                    + " broadcastAdded=false promptShowing=false"
+                    + " lyricWindowVisible=false"
+                    + " offlineAnimRunning=false gameCacheSize=0"
+                    + " lastValueAnimAtSize=0";
+        return "windowCount=" + s.windows.size()
+                + " windowOrderIds=" + s.windowOrder
+                + " broadcastAdded=" + s.broadcastAdded
+                + " promptShowing=" + s.promptShowing
+                + " lyricWindowVisible=" + lyricWindowVisible()
+                + " offlineAnimRunning=" + (s.offlineAnim != null)
+                + " gameCacheSize=" + s.gameCache.size()
+                + " lastValueAnimAtSize=" + s.lastValueAnimAt.size();
     }
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
@@ -955,6 +990,8 @@ public class OverlayService extends Service {
                             : safeWebUri(cur.link);
                     if (cur != null && !cur.link.isEmpty()
                             && safe == null) {
+                        DebugCounters.bcBlockedNonHttpLinks
+                                .incrementAndGet();
                         DebugLog.log("BROADCAST",
                                 "ignored non-http(s) news link");
                     }
@@ -1427,6 +1464,8 @@ public class OverlayService extends Service {
         }
         int before = w.slotW;
         w.slotW = w.slot.update(w.slot.naturalW, nowMs);
+        if (w.slotW < before)
+            DebugCounters.slotShrinks.incrementAndGet();
         if (w.slotW != before)
             DebugLog.log("OVERLAY", "slot shrink " + w.id + " "
                     + before + "->" + w.slotW + " (stable 10s)");
@@ -1756,12 +1795,17 @@ public class OverlayService extends Service {
         // v1.10.15: no label animations in background (text
         // already updated); explicit Preview still runs.
         if (!BackgroundCpu.animationsAllowed(appForeground(),
-                "preview".equals(origin))) return;
+                "preview".equals(origin))) {
+            DebugCounters.animSuppressedBg.incrementAndGet();
+            return;
+        }
         long nowMs = System.currentTimeMillis();
         if (valueChange) {
             long last = lastValueAnimAt.containsKey(w.id)
                     ? lastValueAnimAt.get(w.id) : 0L;
             if (!FlashFix.valueAnimAllowed(last, nowMs)) {
+                DebugCounters.animSuppressedCooldown
+                        .incrementAndGet();
                 DebugLog.log("ANIM", "suppressed cooldown " + w.id
                         + " left=" + FlashFix.valueAnimCooldownLeftMs(last, nowMs)
                         + "ms");
@@ -1829,6 +1873,7 @@ public class OverlayService extends Service {
                 resetTransform(w.tv); // no alpha/scale residue (dimmed fix)
             }
         });
+        DebugCounters.animStarts.incrementAndGet();
         a.start();
     }
     /** Auto-duration trigger: one scheduler runnable per visible auto
@@ -1877,6 +1922,7 @@ public class OverlayService extends Service {
         // frame-rate slot animation. Preview still animates.
         if (!BackgroundCpu.animationsAllowed(appForeground(),
                 w.preview)) {
+            DebugCounters.animSuppressedBg.incrementAndGet();
             if (w.anim != null) {
                 w.anim.cancel(); w.anim = null; w.animType = null;
             }
@@ -1967,6 +2013,7 @@ public class OverlayService extends Service {
                 if (w.anim == anim) w.anim = null;
             }
         });
+        DebugCounters.animStarts.incrementAndGet();
         a.start();
     }
     /** Preview one label's animation in the real overlay. Explicit
@@ -2187,8 +2234,11 @@ public class OverlayService extends Service {
                     DebugLog.overlay(id, "text", "'" + text + "'");
                     // Measure AFTER setText; grow immediately,
                     // shrink only after 10s stable.
+                    int slotBefore = w.slotW;
                     w.slotW = w.slot.update(naturalWidth(w),
                             System.currentTimeMillis());
+                    if (w.slotW < slotBefore)
+                        DebugCounters.slotShrinks.incrementAndGet();
                 }
                 LabelAnimations.Config cfg = store.labelAnimation(id);
                 // Word changes must not fire value animation per word.
@@ -2301,6 +2351,12 @@ public class OverlayService extends Service {
             tickRunning = true;
             lastTickAtMs = SystemClock.elapsedRealtime();
             boolean force = tickForce; tickForce = false;
+            DebugCounters.tickCount.incrementAndGet();
+            if (appForeground())
+                DebugCounters.fgTicks.incrementAndGet();
+            else DebugCounters.bgTicks.incrementAndGet();
+            if (force)
+                DebugCounters.forcedTicks.incrementAndGet();
             int interval = 2000;
             Battery b = null; // reuse tick()'s snapshot, no extra Battery IPCs
             try {
@@ -2356,12 +2412,15 @@ public class OverlayService extends Service {
     private String lastLyricsRichKey = "";
     private final Runnable lyricsFastLoop = new Runnable() {
         @Override public void run() {
+            DebugCounters.lyricsRuns.incrementAndGet();
             try {
                 Store.Mode m = store.currentMode();
                 LabelWindow w = windows.get("lyrics");
                 if (destroyed || !screenOn || !store.overlayOn() || chargeOnly
                         || !Lyrics.masterOn(store)
                         || !m.allLabels().contains("lyrics")) {
+                    DebugCounters.lyricsStoppedInactive
+                            .incrementAndGet();
                     lyricsFastRunning = false; return;
                 }
                 if (w != null && !w.exiting) {
@@ -2397,10 +2456,20 @@ public class OverlayService extends Service {
                 LabelWindow w2 = windows.get("lyrics");
                 boolean shown = w2 != null && !w2.exiting
                         && w2.lastText != null && !w2.lastText.isEmpty();
-                if (shown && lyricsLoopActive())
-                    handler.postDelayed(this, Lyrics.tickIntervalMs(store));
-                else lyricsFastRunning = false;
+                if (shown && lyricsLoopActive()) {
+                    long iv = Lyrics.tickIntervalMs(store);
+                    DebugCounters.lyricsLastIntervalMs = iv;
+                    handler.postDelayed(this, iv);
+                } else {
+                    if (!shown)
+                        DebugCounters.lyricsStoppedNoWindow
+                                .incrementAndGet();
+                    else DebugCounters.lyricsStoppedInactive
+                            .incrementAndGet();
+                    lyricsFastRunning = false;
+                }
             } catch (Throwable t) {
+                DebugCounters.lyricsErrors.incrementAndGet();
                 // Never let one bad frame kill the lyric loop for
                 // good (stuck lyric): log, clear any stuck intro,
                 // and reschedule; the tick loop also re-ensures it.
@@ -2425,7 +2494,9 @@ public class OverlayService extends Service {
         LabelWindow w = windows.get("lyrics");
         if (w == null || w.exiting) return;
         lyricsFastRunning = true;
-        handler.postDelayed(lyricsFastLoop, Lyrics.tickIntervalMs(store));
+        long iv = Lyrics.tickIntervalMs(store);
+        DebugCounters.lyricsLastIntervalMs = iv;
+        handler.postDelayed(lyricsFastLoop, iv);
     }
 
     Battery tick(boolean force) {
@@ -3147,6 +3218,10 @@ public class OverlayService extends Service {
                 notifRetryQueued = true;
                 handler.postDelayed(() -> {
                     notifRetryQueued = false;
+                    if (!destroyed && !screenOn && !store.getBool(
+                            "charging_notification", true))
+                        DebugCounters.notifSkippedScreenOff
+                                .incrementAndGet();
                     if (destroyed || (!screenOn && !store.getBool(
                             "charging_notification", true))) return;
                     updateNotification(new Battery(this), false);
@@ -3156,7 +3231,10 @@ public class OverlayService extends Service {
         }
         NotifSnapshot snap = buildNotificationSnapshot(b);
         // Unchanged text = no notify() wakeup/redraw at all.
-        if (snap.key.equals(lastNotifText)) return;
+        if (snap.key.equals(lastNotifText)) {
+            DebugCounters.notifSuppressedSame.incrementAndGet();
+            return;
+        }
         NotificationManager nm = (NotificationManager)
                 getSystemService(NOTIFICATION_SERVICE);
         if (nm == null) return; // dedupe/throttle not recorded
@@ -3166,6 +3244,7 @@ public class OverlayService extends Service {
             DebugLog.error("notify", t);
             return; // next tick retries with fresh text
         }
+        DebugCounters.notifUpdates.incrementAndGet();
         // Recorded only after notify() succeeded.
         lastNotifText = snap.key;
         lastNotifAt = now;

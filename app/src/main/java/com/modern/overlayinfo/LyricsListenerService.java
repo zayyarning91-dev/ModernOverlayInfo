@@ -43,7 +43,12 @@ public class LyricsListenerService extends NotificationListenerService {
         } catch (Throwable ignored) {}
     }
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable refreshRun = OverlayService::refreshNow;
+    private boolean refreshPending = false;
+    private final Runnable refreshRun = () -> {
+        refreshPending = false;
+        DebugCounters.notifTriggeredRefresh.incrementAndGet();
+        OverlayService.refreshNow();
+    };
     /** Media notifications only: unrelated notifications must
      *  never wake the overlay (Phase 1 fix). Pure-ish gate. */
     static boolean isMediaNotification(Notification n) {
@@ -53,11 +58,23 @@ public class LyricsListenerService extends NotificationListenerService {
                 || Notification.CATEGORY_TRANSPORT.equals(n.category));
     }
     private void onMediaNotification(StatusBarNotification sbn) {
-        if (!Lyrics.masterOn(this)) return; // zero lyric work OFF
-        if (sbn == null || !isMediaNotification(sbn.getNotification()))
+        DebugCounters.notifTotal.incrementAndGet();
+        if (!Lyrics.masterOn(this)) {
+            DebugCounters.notifIgnoredOff.incrementAndGet();
+            return; // zero lyric work OFF
+        }
+        if (sbn == null || !isMediaNotification(sbn.getNotification())) {
+            DebugCounters.notifIgnoredNonMedia.incrementAndGet();
             return;
-        if (!OverlayService.lyricsListeningActive()) return;
+        }
+        if (!OverlayService.lyricsListeningActive()) {
+            DebugCounters.notifIgnoredInactive.incrementAndGet();
+            return;
+        }
         // Debounce bursts (track change posts several at once).
+        if (refreshPending)
+            DebugCounters.notifDebounced.incrementAndGet();
+        refreshPending = true;
         handler.removeCallbacks(refreshRun);
         handler.postDelayed(refreshRun, 350);
     }

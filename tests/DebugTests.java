@@ -3213,7 +3213,8 @@ public class DebugTests {
                     java.nio.file.Paths.get("app/src/main/java/com/modern/overlayinfo/MainActivity.java")),"UTF-8");
                 String man=new String(java.nio.file.Files.readAllBytes(
                     java.nio.file.Paths.get("app/src/main/AndroidManifest.xml")),"UTF-8");
-                ok("bc off zero fetch",bc.contains("if (!masterOn(s)) return; // OFF = zero fetch work"));
+                ok("bc off zero fetch",bc.contains("bcRefreshSkippedMasterOff")
+                    &&bc.contains("// OFF = zero fetch work, no migrate"));
                 ok("bc current only endpoints",bc.contains("current=temperature_2m")
                     &&bc.contains("air-quality")&&!bc.contains("hourly=")&&!bc.contains("daily="));
                 ok("bc no api key",!bc.toLowerCase().contains("api_key")&&!bc.contains("appid"));
@@ -3519,6 +3520,90 @@ public class DebugTests {
                     &&precSrc.contains("parsedMaskFor")
                     &&precSrc.contains("publishSnapshotLocked")
                     &&precSrc.contains("cachedShizukuGranted"));
+                // Debug log upgrade: 5 new sections + counters
+                DebugLog.resetForTest();
+                DebugCounters.notifTotal.incrementAndGet();
+                DebugCounters.notifIgnoredNonMedia.incrementAndGet();
+                DebugCounters.tickCount.addAndGet(3);
+                DebugCounters.bgTicks.addAndGet(2);
+                DebugCounters.bcRefreshSkippedMasterOff
+                    .incrementAndGet();
+                DebugCounters.preciseParseCalls.incrementAndGet();
+                DebugCounters.animSuppressedBg.incrementAndGet();
+                String repDbg=DebugLog.report("All","1.10.15-stable");
+                String md2=DebugLog.markdownReport("All",
+                    "1.10.15-stable","dev",when);
+                ok("debug sections in report+md",
+                    repDbg.contains("Active state:")
+                    &&repDbg.contains("Gating counters:")
+                    &&repDbg.contains("Executors:")
+                    &&repDbg.contains("Data honesty:")
+                    &&repDbg.contains("Overlay state:")
+                    &&md2.contains("## Active state")
+                    &&md2.contains("## Gating counters")
+                    &&md2.contains("## Executors")
+                    &&md2.contains("## Data honesty")
+                    &&md2.contains("## Overlay state"));
+                ok("gating counters values",
+                    repDbg.contains("notifTotal=1")
+                    &&repDbg.contains("notifIgnoredNonMedia=1")
+                    &&repDbg.contains("tickCount=3")
+                    &&repDbg.contains("bgTicks=2")
+                    &&repDbg.contains("refreshSkippedMasterOff=1")
+                    &&repDbg.contains("parseCalls=1")
+                    &&repDbg.contains("currentlyRunning=")
+                    &&repDbg.contains("lastIntervalMs=")
+                    &&repDbg.contains("animSuppressedBg=1")
+                    &&repDbg.contains("evictedLogEvents="));
+                ok("executor health pools",
+                    Exec.healthSummary().contains("ROOT_SHELL active=")
+                    &&Exec.healthSummary().contains("LYRICS active=")
+                    &&Exec.healthSummary().contains("DISK active=")
+                    &&Exec.healthSummary().contains("IO active=")
+                    &&Exec.healthSummary().contains("NETWORK active=")
+                    &&Exec.healthSummary().contains("WATCHDOG active=")
+                    &&Exec.healthSummary().contains("rejected="));
+                ok("data honesty fields",
+                    repDbg.contains("pd_protocol=")
+                    &&repDbg.contains("pdSource=")
+                    &&repDbg.contains("charger_live=")
+                    &&repDbg.contains("chargerLiveSource=")
+                    &&repDbg.contains("adapter_max=")
+                    &&repDbg.contains("actualFullValid=")
+                    &&repDbg.contains("cachedRootUsable=")
+                    &&repDbg.contains("cpu_temp="));
+                // Privacy: no identifier/secret shapes in sections
+                String sections=DebugLog.activeState()
+                    +DebugLog.gatingCounters()+Exec.healthSummary()
+                    +DebugLog.dataHonesty()+DebugLog.overlayState();
+                String lowSec=sections.toLowerCase();
+                ok("debug sections privacy",
+                    !lowSec.contains("imei")
+                    &&!lowSec.contains("serial")
+                    &&!lowSec.contains("android_id")
+                    &&!sections.contains("api_key=")
+                    &&!sections.contains("Bearer ")
+                    &&!sections.contains("?token="));
+                DebugLog.clear();
+                String rep2=DebugLog.report("All","1.10.15-stable");
+                ok("debug clear resets counters",
+                    rep2.contains("notifTotal=0")
+                    &&rep2.contains("tickCount=0")
+                    &&rep2.contains("refreshSkippedMasterOff=0")
+                    &&rep2.contains("parseCalls=0")
+                    &&rep2.contains("animSuppressedBg=0")
+                    &&rep2.contains("evictedLogEvents=0")
+                    &&Exec.healthSummary().contains("rejected=0"));
+                String cntSrc=java.nio.file.Files.readString(
+                    java.nio.file.Path.of("app/src/main/java/com/modern/overlayinfo/DebugCounters.java"));
+                ok("counters atomic zero-alloc wired",
+                    cntSrc.contains("AtomicLong")
+                    &&lyrSvc.contains("notifIgnoredNonMedia")
+                    &&svc.contains("DebugCounters.tickCount")
+                    &&svc.contains("lyricsStoppedNoWindow")
+                    &&bc.contains("bcLocationSkippedOff")
+                    &&precSrc.contains("preciseValueCacheMisses")
+                    &&execSrc.contains("healthSummary"));
                 ok("bc schema no location export",
                     SettingsSchema.BY_KEY.containsKey("bc_keywords")
                     &&!SettingsSchema.BY_KEY.containsKey("bc_lat")

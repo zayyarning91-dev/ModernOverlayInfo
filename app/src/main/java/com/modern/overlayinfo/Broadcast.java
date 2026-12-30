@@ -243,6 +243,7 @@ final class Broadcast {
     static synchronized void migrateKeys(Store s, boolean force) {
         if (keysMigrated && !force) return;
         keysMigrated = true;
+        DebugCounters.bcMigrateRuns.incrementAndGet();
         try { migrateData(s); }
         catch (Throwable t) { DebugLog.error("broadcast migrate", t); }
     }
@@ -880,6 +881,8 @@ final class Broadcast {
     /** Cancel a pending fresh-fix listener (Activity pause/
      *  destroy): no GPS work outlives the UI. */
     static void cancelLocationUpdate() {
+        if (activeLocListener != null)
+            DebugCounters.bcLocationCancelled.incrementAndGet();
         LocationListener l = activeLocListener;
         LocationManager lm = activeLocManager;
         activeLocListener = null; activeLocManager = null;
@@ -891,7 +894,9 @@ final class Broadcast {
                                final Runnable done) {
         // Disabled = zero work: no LocationManager/Geocoder at
         // all when Broadcast master or Conditions is OFF.
+        DebugCounters.bcLocationCalls.incrementAndGet();
         if (!masterOn(s) || !contentOn(s, "conditions")) {
+            DebugCounters.bcLocationSkippedOff.incrementAndGet();
             if (done != null) done.run();
             return;
         }
@@ -1161,7 +1166,12 @@ final class Broadcast {
         finally { DebugLog.profileEnd("broadcastFetch", tok); }
     }
     private static void refreshDueInner(Context ctx, Store s, boolean force) {
-        if (!masterOn(s)) return; // OFF = zero fetch work, no migrate
+        DebugCounters.bcRefreshChecks.incrementAndGet();
+        if (!masterOn(s)) {
+            DebugCounters.bcRefreshSkippedMasterOff
+                    .incrementAndGet();
+            return; // OFF = zero fetch work, no migrate
+        }
         migrateKeys(s, false); // once per process, not forced
         long now = System.currentTimeMillis();
         // Battery/debug: log only actual fetches, not every skip
@@ -1201,6 +1211,10 @@ final class Broadcast {
                 boolean holidayBackoff = !force
                         && now - s.getLong("bc_holiday_fail_at", 0)
                                 < 6L * 3600000L;
+                if (holidayBackoff && !offline
+                        && !key.equals(s.getStr("bc_holiday_key", "")))
+                    DebugCounters.bcHolidayBackoffSkips
+                            .incrementAndGet();
                 if (!offline && !holidayBackoff
                         && !key.equals(s.getStr("bc_holiday_key", ""))) {
                     String text = fetchLocalHolidaysYear(s, now);
@@ -1778,6 +1792,7 @@ final class Broadcast {
         for (String kw : keywords(s)) {
             if (newsDeadlineExceeded(fetchStart,
                     System.currentTimeMillis())) {
+                DebugCounters.bcNewsDeadlineHits.incrementAndGet();
                 DebugLog.log("BROADCAST",
                         "news fetch deadline 20s reached");
                 break;
@@ -1787,7 +1802,11 @@ final class Broadcast {
             int stage = 0;
             for (String url : newsQueryUrls(kw)) {
                 if (newsDeadlineExceeded(fetchStart,
-                        System.currentTimeMillis())) break;
+                        System.currentTimeMillis())) {
+                    DebugCounters.bcNewsDeadlineHits
+                            .incrementAndGet();
+                    break;
+                }
                 stage++;
                 String xml = httpGet(url);
                 if (xml.isEmpty()) {

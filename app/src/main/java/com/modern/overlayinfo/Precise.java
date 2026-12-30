@@ -91,6 +91,8 @@ final class Precise {
         if (!accessRefreshing.compareAndSet(false, true)) return;
         if (!Exec.io(() -> {
             try {
+                DebugCounters.preciseAccessRefreshes
+                        .incrementAndGet();
                 boolean prevRoot = cachedRootUsable;
                 boolean prevShizuku = cachedShizukuGranted;
                 boolean newRoot =
@@ -105,9 +107,14 @@ final class Precise {
                 // background policy), and on the main thread:
                 // onUpdate touches UI views directly.
                 if (newRoot != prevRoot || newShizuku != prevShizuku) {
+                    DebugCounters.preciseAccessChanges
+                            .incrementAndGet();
                     Runnable r = onUpdate;
-                    if (r != null)
+                    if (r != null) {
+                        DebugCounters.preciseAccessNotifies
+                                .incrementAndGet();
                         new Handler(Looper.getMainLooper()).post(r);
+                    }
                 }
             } finally { accessRefreshing.set(false); }
         })) accessRefreshing.set(false);
@@ -442,6 +449,7 @@ final class Precise {
         // Transient failure/missing: keep last good briefly, never flash.
         String g = lastGoodSnapshot.get(id);
         if (g != null && !g.isEmpty() && now - goodAt <= HYSTERESIS_MS) return g;
+        DebugCounters.preciseValueCacheMisses.incrementAndGet();
         return "";
     }
     static String zonePathsForTest() {
@@ -506,6 +514,49 @@ final class Precise {
     static synchronized void markDeepLoadingForTest() { deepState = "loading"; }
     static synchronized void markDeepErrorForTest(String e) {
         deepState = "error"; deepError = e;
+    }
+    /** Export-time data-honesty snapshot: source/tier metadata
+     *  and numeric label values only, no identifiers. */
+    static synchronized String debugHonesty(Store store) {
+        long storedActual = store == null ? 0
+                : store.getLong("actual_full_mah", 0);
+        int design = store == null ? designMah()
+                : store.designMah();
+        StringBuilder sb = new StringBuilder();
+        sb.append("rootEnabled=")
+          .append(store != null && store.rootEnabled())
+          .append(" rootStatus=")
+          .append(store == null ? "-" : RootHelper.statusText(store))
+          .append(" shizukuEnabled=")
+          .append(store != null && store.shizukuEnabled())
+          .append(" cachedRootUsable=").append(cachedRootUsable)
+          .append(" cachedShizukuGranted=")
+          .append(cachedShizukuGranted)
+          .append(" lastSource=").append(lastSource)
+          .append(" lastTiming=").append(lastTiming)
+          .append(" lastReason=").append(lastReason).append('\n');
+        sb.append("pd_protocol=").append(orDash(CACHE.get("pd_protocol")))
+          .append(" pdSource=").append(pdSource).append('\n');
+        sb.append("charger_live=")
+          .append(orDash(CACHE.get("charger_live")))
+          .append(" chargerLiveSource=")
+          .append(chargerLiveSource).append('\n');
+        sb.append("adapter_max=")
+          .append(orDash(CACHE.get("adapter_max")))
+          .append(" actual_full_mah=")
+          .append(orDash(CACHE.get("actual_full_mah")))
+          .append(" storedActualFullMah=").append(storedActual)
+          .append(" actualFullValid=")
+          .append(actualFullValid(storedActual, design))
+          .append(" designMah=").append(design).append('\n');
+        sb.append("cpu_temp=").append(orDash(CACHE.get("cpu_temp")))
+          .append(" gpu_temp=").append(orDash(CACHE.get("gpu_temp")))
+          .append(" skin_temp=").append(orDash(CACHE.get("skin_temp")))
+          .append(" gpu=").append(orDash(CACHE.get("gpu")))
+          .append(" fps=").append(orDash(CACHE.get("fps")))
+          .append(" frametime=").append(orDash(CACHE.get("frametime")))
+          .append(" low1=").append(orDash(CACHE.get("low1")));
+        return sb.toString();
     }
     static synchronized String pdSource() { return pdSource; }
     static synchronized String chargerLiveSource() { return chargerLiveSource; }
@@ -1162,6 +1213,18 @@ final class Precise {
         // become fresh.
         int parsedMask = parsedMaskFor(
                 new HashMap<>(CACHE), mask);
+        DebugCounters.preciseParseCalls.incrementAndGet();
+        if ((parsedMask & ShellService.NEED_CHARGER) != 0)
+            DebugCounters.preciseParsedFreshCharger
+                    .incrementAndGet();
+        if ((parsedMask & (ShellService.NEED_THERMAL
+                | ShellService.NEED_HOTTEST)) != 0)
+            DebugCounters.preciseParsedFreshThermal
+                    .incrementAndGet();
+        if ((parsedMask & ShellService.NEED_GPU) != 0)
+            DebugCounters.preciseParsedFreshGpu.incrementAndGet();
+        if ((parsedMask & ShellService.NEED_FPS) != 0)
+            DebugCounters.preciseParsedFreshFps.incrementAndGet();
         // Hysteresis merge: a precise value missing in ONE parse (node
         // read raced, dumpsys hiccup) keeps its previous value; missing
         // twice in a row drops it. Prevents hide/show flashing.

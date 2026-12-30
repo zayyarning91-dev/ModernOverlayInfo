@@ -10,6 +10,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Bounded executors for ALL background work (Phase 3 / audit
@@ -89,33 +90,81 @@ final class Exec {
 
     /** Submit, returning false instead of throwing when the bounded
      *  queue is full, so callers can clear in-flight state. */
-    private static boolean submit(ExecutorService e, Runnable r) {
+    // Rejected-task counters per pool (debug export only;
+    // increment is allocation-free on the rejection path).
+    private static final AtomicLong REJ_ROOT = new AtomicLong();
+    private static final AtomicLong REJ_LYRICS = new AtomicLong();
+    private static final AtomicLong REJ_DISK = new AtomicLong();
+    private static final AtomicLong REJ_IO = new AtomicLong();
+    private static final AtomicLong REJ_NETWORK = new AtomicLong();
+    private static final AtomicLong REJ_WATCHDOG = new AtomicLong();
+
+    private static boolean submit(ExecutorService e, Runnable r,
+                                  AtomicLong rejected) {
         if (r == null) return false;
         try { e.execute(r); return true; }
-        catch (RejectedExecutionException rejected) { return false; }
+        catch (RejectedExecutionException ex) {
+            rejected.incrementAndGet();
+            return false;
+        }
     }
 
     /** Serialized root/shell work (su, Shizuku transact, root
      *  request/auto-check). */
-    static boolean rootShell(Runnable r) { return submit(ROOT_SHELL, r); }
+    static boolean rootShell(Runnable r) {
+        return submit(ROOT_SHELL, r, REJ_ROOT);
+    }
 
     /** Bounded lyrics work (auto fetch, manual, apply, cycle, test). */
-    static boolean lyrics(Runnable r) { return submit(LYRICS, r); }
+    static boolean lyrics(Runnable r) {
+        return submit(LYRICS, r, REJ_LYRICS);
+    }
 
     /** Serialized disk work (DebugLog flush). */
-    static boolean disk(Runnable r) { return submit(DISK, r); }
+    static boolean disk(Runnable r) {
+        return submit(DISK, r, REJ_DISK);
+    }
 
     /** Misc off-main IO (import/export, CPU/StatFs, usage/package). */
-    static boolean io(Runnable r) { return submit(IO, r); }
+    static boolean io(Runnable r) { return submit(IO, r, REJ_IO); }
 
     /** Serialized Broadcast HTTP fetches (weather/news/holidays). */
-    static boolean network(Runnable r) { return submit(NETWORK, r); }
+    static boolean network(Runnable r) {
+        return submit(NETWORK, r, REJ_NETWORK);
+    }
 
     /** One-shot process watchdog. Cancel the future when the
      *  process finishes normally. */
     static ScheduledFuture<?> watchdog(Runnable r, long delayMs) {
-        return WATCHDOG.schedule(r, Math.max(0, delayMs),
-                TimeUnit.MILLISECONDS);
+        try {
+            return WATCHDOG.schedule(r, Math.max(0, delayMs),
+                    TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException ex) {
+            REJ_WATCHDOG.incrementAndGet();
+            return null;
+        }
+    }
+
+    private static String poolLine(String name,
+            ThreadPoolExecutor e, AtomicLong rejected) {
+        return name + " active=" + e.getActiveCount()
+                + " poolSize=" + e.getPoolSize()
+                + " queueSize=" + e.getQueue().size()
+                + " completed=" + e.getCompletedTaskCount()
+                + " rejected=" + rejected.get();
+    }
+    /** Export-time queue health, one line per pool. */
+    static String healthSummary() {
+        return poolLine("ROOT_SHELL", ROOT_SHELL, REJ_ROOT) + "\n"
+                + poolLine("LYRICS", LYRICS, REJ_LYRICS) + "\n"
+                + poolLine("DISK", DISK, REJ_DISK) + "\n"
+                + poolLine("IO", IO, REJ_IO) + "\n"
+                + poolLine("NETWORK", NETWORK, REJ_NETWORK) + "\n"
+                + poolLine("WATCHDOG", WATCHDOG, REJ_WATCHDOG);
+    }
+    static void resetRejected() {
+        REJ_ROOT.set(0); REJ_LYRICS.set(0); REJ_DISK.set(0);
+        REJ_IO.set(0); REJ_NETWORK.set(0); REJ_WATCHDOG.set(0);
     }
 
     // Test/inspection hooks.

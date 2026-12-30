@@ -33,6 +33,7 @@ final class DebugLog {
     private static final Map<String, long[]> FN = new TreeMap<>(); // [events, errors, lastMs]
     private static final Map<String, String> FN_LAST = new TreeMap<>();
     private static long suppressed = 0;
+    private static long evictedLogEvents = 0;
     // Per-function CPU profile (v1.10.13): [calls, cpuNs, wallNs, maxWallNs]
     // measured with thread CPU time, so "which function eats CPU"
     // is answered with numbers, not event counts.
@@ -169,7 +170,10 @@ final class DebugLog {
         FN_LAST.put(cat, clean);
         String line = stamp(System.currentTimeMillis()) + " " + cat + " " + clean;
         EVENTS.addLast(line); CATS.addLast(cat);
-        while (EVENTS.size() > MAX_EVENTS) { EVENTS.pollFirst(); CATS.pollFirst(); }
+        while (EVENTS.size() > MAX_EVENTS) {
+            EVENTS.pollFirst(); CATS.pollFirst();
+            evictedLogEvents++;
+        }
         dirty++;
         scheduleFlushLocked();
     }
@@ -358,6 +362,122 @@ final class DebugLog {
             return n;
         }
     }
+    private static String safeLines(String text) {
+        // Defence in depth for export sections: drop any line
+        // carrying identifiers, redact secrets/URL queries.
+        StringBuilder sb = new StringBuilder();
+        for (String line : text.split("\n")) {
+            String low = line.toLowerCase(Locale.US);
+            if (low.contains("serial") || low.contains("imei")
+                    || low.contains("mac address")
+                    || low.contains("fingerprint")
+                    || low.contains("android_id")) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(redactSecrets(line));
+        }
+        return sb.toString();
+    }
+    /** Section 1: active config/policy at export time. Label
+     *  IDs only, never values; feature flags read directly
+     *  (no migrate/getAll, so a disabled Broadcast stays
+     *  zero-work even while exporting). */
+    static String activeState() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("debugEnabled=").append(enabled)
+          .append(" debugPaused=").append(paused);
+        if (app == null) {
+            sb.append("\n(unavailable: no context)");
+            return safeLines(sb.toString());
+        }
+        try {
+            Store store = new Store(app);
+            Store.Mode m = store.currentMode();
+            boolean fg = ResourceStats.isForeground();
+            sb.append("\nmode id=").append(m.id)
+              .append(" type=").append(m.type)
+              .append(" intervalMs=").append(m.intervalMs)
+              .append(" draggable=").append(m.draggable)
+              .append(" overlayOn=").append(store.overlayOn())
+              .append(" autoMode=").append(store.autoMode())
+              .append(" chargeOnly=")
+              .append(OverlayService.debugChargeOnly())
+              .append(" screenOn=")
+              .append(OverlayService.debugScreenOn())
+              .append(" appForeground=").append(fg);
+            sb.append("\nleft=").append(m.leftLabels)
+              .append(" center=").append(m.centerLabels)
+              .append(" right=").append(m.labels);
+            sb.append('\n').append(BackgroundCpu.describe(fg,
+                    m.intervalMs, "gaming".equals(m.type)));
+            sb.append("\nlyricsMaster=")
+              .append(Lyrics.masterOn(store))
+              .append(" broadcastMaster=")
+              .append(Broadcast.masterOn(store))
+              .append(" conditionsOn=")
+              .append(store.getBool("bc_conditions", true))
+              .append(" newsOn=")
+              .append(store.getBool("bc_news", false))
+              .append(" calendarOn=")
+              .append(store.getBool("bc_calendar", true))
+              .append(" holidaysOn=")
+              .append(store.getBool("bc_malaysia", true))
+              .append(" worldOn=")
+              .append(store.getBool("bc_world", true))
+              .append(" chargingNotif=")
+              .append(store.getBool("charging_notification", true))
+              .append(" alert80=")
+              .append(store.getBool("alert80_on", true))
+              .append(" alertFull=")
+              .append(store.getBool("alert_full_on", true));
+        } catch (Throwable t) {
+            sb.append("\n(unavailable: ")
+              .append(t.getClass().getSimpleName()).append(')');
+        }
+        return safeLines(sb.toString());
+    }
+    /** Section 2: zero-work gating proof counters. */
+    static String gatingCounters() {
+        OverlayService.syncDebugState();
+        return DebugCounters.gatingSummary();
+    }
+    /** Section 4: battery-side + precise source/tier proof. */
+    static String dataHonesty() {
+        StringBuilder sb = new StringBuilder();
+        if (app == null) {
+            sb.append("battery (unavailable: no context)\n");
+            sb.append(Precise.debugHonesty(null));
+            return safeLines(sb.toString());
+        }
+        try {
+            Store store = new Store(app);
+            Battery b = new Battery(app);
+            sb.append("battery pct=").append(b.pct)
+              .append(" plugged=").append(b.plugged)
+              .append(" plugName=").append(b.plugName())
+              .append(" status=").append(b.status)
+              .append(" voltageMv=").append(b.voltageMv)
+              .append(" currentUa=").append(b.currentUa)
+              .append(" watts=").append(Battery.trim(b.watts(), 2))
+              .append(" tempC=").append(Battery.trim(b.tempC(), 1))
+              .append(" chargeCounterMah=")
+              .append(b.chargeCounterMah())
+              .append(" designMah=").append(store.designMah())
+              .append('\n');
+            sb.append(Precise.debugHonesty(store));
+        } catch (Throwable t) {
+            sb.append("(unavailable: ")
+              .append(t.getClass().getSimpleName()).append(')');
+        }
+        return safeLines(sb.toString());
+    }
+    /** Section 5: overlay windows + leak indicators. */
+    static String overlayState() {
+        long evicted;
+        synchronized (LOCK) { evicted = evictedLogEvents; }
+        return safeLines(OverlayService.debugOverlayState()
+                + " evictedLogEvents=" + evicted
+                + "\n" + DebugCounters.animSummary());
+    }
     /** Full copy/share text: header + counters + filtered events. */
     static String report(String filter, String version) {
         int[] pm = perMinute();
@@ -367,6 +487,11 @@ final class DebugLog {
                 + " update=" + pm[2] + " text=" + pm[3]
                 + "\nPrecise fetch: " + fetchSummary()
                 + "\nResources: " + ResourceStats.snapshot(app)
+                + "\nActive state:\n" + activeState()
+                + "\nGating counters:\n" + gatingCounters()
+                + "\nExecutors:\n" + Exec.healthSummary()
+                + "\nData honesty:\n" + dataHonesty()
+                + "\nOverlay state:\n" + overlayState()
                 + "\nCPU profile:\n" + cpuProfile()
                 + "\nFunction health:\n" + functionHealth()
                 + "\nPer-label totals:\n" + labelCounters()
@@ -398,7 +523,16 @@ final class DebugLog {
                 + "- Precise fetch: " + fetchSummary() + "\n"
                 + "- Resources: " + ResourceStats.snapshot(app)
                 + "\n\n"
-                + "## CPU profile\n\n```\n" + cpuProfile()
+                + "## Active state\n\n```\n" + activeState()
+                + "\n```\n\n## Gating counters\n\n```\n"
+                + gatingCounters()
+                + "\n```\n\n## Executors\n\n```\n"
+                + Exec.healthSummary()
+                + "\n```\n\n## Data honesty\n\n```\n"
+                + dataHonesty()
+                + "\n```\n\n## Overlay state\n\n```\n"
+                + overlayState()
+                + "\n```\n\n## CPU profile\n\n```\n" + cpuProfile()
                 + "\n```\n\n## Function health\n\n```\n"
                 + functionHealth()
                 + "\n```\n\n## Per-label totals\n\n```\n" + labelCounters()
@@ -426,6 +560,9 @@ final class DebugLog {
             ADD_T.clear(); REM_T.clear(); UPD_T.clear(); TXT_T.clear();
             fetchCount = fetchOk = fetchFail = fetchMsTotal = fetchMsLast = 0;
             fetchSource = "-"; fetchResult = "-";
+            evictedLogEvents = 0;
+            DebugCounters.reset();
+            Exec.resetRejected();
             addLocked("SYSTEM", "debug log cleared");
         }
         flush();
@@ -525,7 +662,10 @@ final class DebugLog {
             PROFILE.clear(); profileSinceMs = System.currentTimeMillis();
             ADD_T.clear(); REM_T.clear(); UPD_T.clear(); TXT_T.clear();
             fetchCount = fetchOk = fetchFail = fetchMsTotal = fetchMsLast = 0;
-            enabled = true; dirty = 0;
+            evictedLogEvents = 0;
+            DebugCounters.reset();
+            Exec.resetRejected();
+            enabled = true; paused = false; dirty = 0;
         }
     }
 }
