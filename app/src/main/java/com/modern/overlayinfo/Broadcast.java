@@ -1258,6 +1258,15 @@ final class Broadcast {
                 + "apparent_temperature,precipitation,rain,weather_code,"
                 + "wind_speed_10m&timezone=auto");
         if (wx == null || wx.isEmpty()) return "";
+        // Raw rain inputs, so a false "raining" can be diagnosed
+        // from the exported log (code vs actual mm).
+        DebugLog.log("BROADCAST", "conditions raw rainMm="
+                + num(wx, "rain") + " precipMm="
+                + num(wx, "precipitation") + " code="
+                + num(wx, "weather_code") + " raining="
+                + isRaining(num(wx, "weather_code"),
+                        num(wx, "rain"),
+                        num(wx, "precipitation")));
         // Battery: second request only when AQI/UV actually shown.
         String aq = (conditionOn(s, "aqi") || conditionOn(s, "uv"))
                 ? httpGet("https://air-quality-api.open-meteo.com/v1/"
@@ -1291,9 +1300,7 @@ final class Broadcast {
         if (temp == null && feels == null && hum == null
                 && rain == null && precip == null && code == null
                 && wind == null) return parts;
-        boolean raining = (rain != null && rain > 0)
-                || (precip != null && precip > 0)
-                || (code != null && isRainCode(code.intValue()));
+        boolean raining = isRaining(code, rain, precip);
         parts.put("rain", raining ? rainType(code, rain, precip) : "No rain");
         if (temp != null) parts.put("temp", Math.round(temp) + "\u00B0C");
         if (feels != null)
@@ -1408,6 +1415,19 @@ final class Broadcast {
         return l.contains("raining")
                 || (l.contains("rain") && !l.contains("no rain"))
                 || l.contains("drizzle") || l.contains("thunderstorm");
+    }
+    /** Pure: raining NOW requires actual water. Open-Meteo's
+     *  weather_code is a model classification that can say rain
+     *  (61/63/80...) while rain/precipitation mm are exactly 0
+     *  -- user saw "Light rain" with no rain falling. When mm
+     *  fields are present, mm>0 decides; the code alone only
+     *  counts when both mm fields are missing. */
+    static boolean isRaining(Double code, Double rainMm,
+                             Double precipMm) {
+        if (rainMm != null || precipMm != null)
+            return (rainMm != null && rainMm > 0)
+                    || (precipMm != null && precipMm > 0);
+        return code != null && isRainCode(code.intValue());
     }
     static boolean isRainCode(int c) {
         return (c >= 51 && c <= 67) || (c >= 80 && c <= 82)

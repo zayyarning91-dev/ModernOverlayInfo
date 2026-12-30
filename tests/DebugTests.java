@@ -2954,6 +2954,17 @@ public class DebugTests {
             java.util.Set<String> onlyTemp=new java.util.HashSet<>(Arrays.asList("temp"));
             eq("bc condition toggle",Broadcast.formatConditions(onlyTemp,wx,aq),"31\u00B0C");
             ok("bc rain codes",Broadcast.isRainCode(61)&&Broadcast.isRainCode(95)&&!Broadcast.isRainCode(1));
+            // Rain false positive: code says rain but mm=0 = No rain.
+            ok("bc rain code mm0 no rain",!Broadcast.isRaining(61.0,0.0,0.0)
+                &&!Broadcast.isRaining(95.0,0.0,null)
+                &&Broadcast.formatConditions(all,
+                  "{\"current\":{\"temperature_2m\":30,\"rain\":0,\"precipitation\":0,\"weather_code\":61}}","")
+                  .contains("No rain"));
+            ok("bc rain mm positive",Broadcast.isRaining(61.0,0.1,0.0)
+                &&Broadcast.isRaining(1.0,0.0,0.2));
+            ok("bc rain code only mm missing",Broadcast.isRaining(61.0,null,null)
+                &&!Broadcast.isRaining(1.0,null,null)
+                &&!Broadcast.isRaining(null,null,null));
             // Holidays: DAY ITSELF ONLY (v1.10.3), no countdown.
             java.util.Calendar cal=java.util.Calendar.getInstance();
             cal.clear(); cal.set(2026,11,28,12,0); // 28 Dec 2026
