@@ -1565,6 +1565,16 @@ public class OverlayService extends Service {
             }
         }
     }
+    /** True only when something WindowManager would see actually
+     *  changed. Pure/testable. Alpha compared exactly: it is
+     *  derived deterministically from the opacity setting, so
+     *  an equal alpha never needs updateViewLayout. */
+    static boolean geometryChanged(int ax, int ay, int aw, int ah,
+            float aAlpha, int aFlags, int x, int y, int w, int h,
+            float alpha, int flags) {
+        return ax != x || ay != y || aw != w || ah != h
+                || aAlpha != alpha || aFlags != flags;
+    }
     private void applyWindowGeometry(LabelWindow w, int x, int y,
             int width, int height, float alpha, Store.Mode m) {
         if (wm == null) return; // nothing applied; retried next layout
@@ -1581,17 +1591,23 @@ public class OverlayService extends Service {
             } catch (Exception e) {
                 DebugLog.error("addView " + w.id, e); return;
             }
-        } else if (w.appliedX != x || w.appliedY != y
-                || w.appliedW != width || w.appliedH != height
-                || w.appliedAlpha != alpha || w.appliedFlags != flags) {
+        } else if (geometryChanged(w.appliedX, w.appliedY,
+                w.appliedW, w.appliedH, w.appliedAlpha, w.appliedFlags,
+                x, y, width, height, alpha, flags)) {
             w.params.x = x; w.params.y = y; w.params.width = width;
             w.params.height = height;
             w.params.alpha = alpha; w.params.flags = flags;
             try { wm.updateViewLayout(w.root, w.params);
+                // alpha/flags included: geometry-only lines looked
+                // like no-op updates on device (x/y/w/h identical)
+                // when only alpha/flags had actually changed.
                 DebugLog.overlay(w.id, "update",
                         "x " + w.appliedX + "->" + x + " y " + w.appliedY
                         + "->" + y + " w " + w.appliedW + "->" + width
-                        + " h " + w.appliedH + "->" + height);
+                        + " h " + w.appliedH + "->" + height
+                        + " alpha " + w.appliedAlpha + "->" + alpha
+                        + " flags 0x" + Integer.toHexString(w.appliedFlags)
+                        + "->0x" + Integer.toHexString(flags));
             } catch (Exception e) {
                 // Applied geometry is NOT recorded on failure, so the
                 // next layout retries instead of believing a position
@@ -2222,7 +2238,10 @@ public class OverlayService extends Service {
                 if ("lyrics".equals(id)) {
                     // One Song snapshot for rich+anim+key (Phase 4).
                     Lyrics.Frame f = Lyrics.frame(this, store);
-                    w.tv.setText(f.rich);
+                    if (!f.richUnchanged
+                            || !android.text.TextUtils.equals(
+                                    f.plain, w.tv.getText()))
+                        w.tv.setText(f.rich);
                     applyLyricAnim(w, f.anim); // fixed slot: repaint only
                     lastLyricsRichKey = f.richKey;
                 } else {
@@ -2434,7 +2453,7 @@ public class OverlayService extends Service {
                     String text = f.plain;
                     if (!text.isEmpty() && !text.equals(w.lastText)) {
                         w.lastText = text;
-                        w.tv.setText(f.rich);
+                        if (!f.richUnchanged) w.tv.setText(f.rich);
                         applyLyricAnim(w, f.anim);
                         lastLyricsRichKey = f.richKey;
                         updateLyricNotification(false, f.notif);
@@ -2445,7 +2464,7 @@ public class OverlayService extends Service {
                         // only when the current part changes.
                         if (!f.richKey.equals(lastLyricsRichKey)) {
                             lastLyricsRichKey = f.richKey;
-                            w.tv.setText(f.rich);
+                            if (!f.richUnchanged) w.tv.setText(f.rich);
                             applyLyricAnim(w, f.anim);
                         }
                     }
@@ -2457,7 +2476,7 @@ public class OverlayService extends Service {
                 boolean shown = w2 != null && !w2.exiting
                         && w2.lastText != null && !w2.lastText.isEmpty();
                 if (shown && lyricsLoopActive()) {
-                    long iv = Lyrics.tickIntervalMs(store);
+                    long iv = Lyrics.tickIntervalMs(store, appForeground());
                     DebugCounters.lyricsLastIntervalMs = iv;
                     handler.postDelayed(this, iv);
                 } else {
@@ -2494,7 +2513,7 @@ public class OverlayService extends Service {
         LabelWindow w = windows.get("lyrics");
         if (w == null || w.exiting) return;
         lyricsFastRunning = true;
-        long iv = Lyrics.tickIntervalMs(store);
+        long iv = Lyrics.tickIntervalMs(store, appForeground());
         DebugCounters.lyricsLastIntervalMs = iv;
         handler.postDelayed(lyricsFastLoop, iv);
     }

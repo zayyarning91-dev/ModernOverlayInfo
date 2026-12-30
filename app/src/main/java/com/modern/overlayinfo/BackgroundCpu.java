@@ -43,6 +43,21 @@ final class BackgroundCpu {
         return Math.min(60000L,
                 Math.max(15000L, baseDelayMs * 2));
     }
+    static final int BG_LYRICS_ANIMATED_MS = 160;
+    static final int BG_LYRICS_STATIC_MS = 500;
+    /** Lyrics fast-loop interval: foreground keeps the user's
+     *  smooth rate; background (overlay over other apps) drops
+     *  to ~6fps animated / 2fps static. Real-device v1.10.16:
+     *  33ms background frames were 66% of profiled CPU and
+     *  pushed backgroundCpu 0.99% -> 3.33% within a minute.
+     *  Line/part changes still land within one interval and
+     *  the richKey gate stops repaints between changes. Pure. */
+    static int lyricsIntervalMs(int foregroundMs, boolean foreground,
+            boolean animated) {
+        if (foreground) return foregroundMs;
+        return animated ? Math.max(BG_LYRICS_ANIMATED_MS, foregroundMs)
+                : Math.max(BG_LYRICS_STATIC_MS, foregroundMs);
+    }
     static long autoCheckDelayMs(boolean foreground) {
         return foreground ? FG_AUTO_CHECK_MS : BG_AUTO_CHECK_MS;
     }

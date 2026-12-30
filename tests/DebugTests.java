@@ -3421,6 +3421,39 @@ public class DebugTests {
                     &&BackgroundCpu.watchdogDelayMs(false)==5000
                     &&BackgroundCpu.describe(false,2000,false)
                         .contains("tickMs=10000"));
+                // v1.10.16 device: lyrics frame CPU / cache / geometry
+                ok("bg lyrics throttled",
+                    BackgroundCpu.lyricsIntervalMs(33,true,true)==33
+                    &&BackgroundCpu.lyricsIntervalMs(60,true,true)==60
+                    &&BackgroundCpu.lyricsIntervalMs(33,false,true)==160
+                    &&BackgroundCpu.lyricsIntervalMs(60,false,true)==160
+                    &&BackgroundCpu.lyricsIntervalMs(500,false,false)==500
+                    &&BackgroundCpu.lyricsIntervalMs(33,false,false)==500);
+                ok("geometry changed pure",
+                    !OverlayService.geometryChanged(54,0,279,-2,1f,8,
+                        54,0,279,-2,1f,8)
+                    &&OverlayService.geometryChanged(54,0,279,-2,1f,8,
+                        54,0,279,-2,0.9f,8)
+                    &&OverlayService.geometryChanged(54,0,279,-2,1f,8,
+                        54,0,279,-2,1f,16)
+                    &&OverlayService.geometryChanged(54,0,279,-2,1f,8,
+                        55,0,279,-2,1f,8));
+                ok("lyrics cache caps",
+                    LyricsCache.MAX_ENTRY_BYTES==65536
+                    &&LyricsCache.MAX_TOTAL_BYTES==262144
+                    &&!LyricsCache.entryTooLarge(65536)
+                    &&LyricsCache.entryTooLarge(65537));
+                {
+                    java.util.List<Lyrics.Line> ls=new java.util.ArrayList<>();
+                    for(int i=0;i<100;i++)ls.add(new Lyrics.Line(i*1000L,"l"+i));
+                    ok("line index binary",
+                        Lyrics.lineIndexAt(ls,0,0)==0
+                        &&Lyrics.lineIndexAt(ls,55500,0)==55
+                        &&Lyrics.lineIndexAt(ls,999999,0)==99
+                        &&Lyrics.lineIndexAt(ls,-1,0)==-1
+                        &&Lyrics.lineIndexAt(null,0,0)==-1
+                        &&Lyrics.lineObjAt(ls,2000,500).text.equals("l2"));
+                }
                 ok("v1115 bg cpu wired",
                     svc.contains("BackgroundCpu.tickIntervalMs")
                     &&svc.contains("stopBackgroundAnimations")

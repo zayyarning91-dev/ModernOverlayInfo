@@ -376,14 +376,24 @@ final class Lyrics {
         Line l = lineObjAt(lines, positionMs, offsetMs);
         return l == null ? "" : l.text;
     }
-    static Line lineObjAt(List<Line> lines, long positionMs, long offsetMs) {
-        if (lines == null || lines.isEmpty()) return null;
+    /** Index of the line active at positionMs, or -1. Binary
+     *  search: this runs several times per lyrics frame and a
+     *  long song has hundreds of lines (was a linear scan). */
+    static int lineIndexAt(List<Line> lines, long positionMs,
+            long offsetMs) {
+        if (lines == null || lines.isEmpty()) return -1;
         long pos = positionMs + offsetMs;
-        Line cur = null;
-        for (Line l : lines) {
-            if (l.atMs <= pos) cur = l; else break;
+        int lo = 0, hi = lines.size() - 1, cur = -1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (lines.get(mid).atMs <= pos) { cur = mid; lo = mid + 1; }
+            else hi = mid - 1;
         }
         return cur;
+    }
+    static Line lineObjAt(List<Line> lines, long positionMs, long offsetMs) {
+        int i = lineIndexAt(lines, positionMs, offsetMs);
+        return i < 0 ? null : lines.get(i);
     }
     static String plainLineAt(String plain, long positionMs, long durationMs) {
         if (plain == null || plain.trim().isEmpty()) return "";
@@ -759,7 +769,12 @@ final class Lyrics {
         }
         try {
             Parsed p = new Parsed();
-            p.plain = o.optString("plain", "");
+            // Plain duplicates the timed lines' text; when lines
+            // exist it is never displayed, so don't keep a second
+            // copy in memory (legacy entries still carry it).
+            JSONArray lines0 = o.optJSONArray("lines");
+            p.plain = lines0 != null && lines0.length() > 0
+                    ? "" : o.optString("plain", "");
             p.tier = o.optInt("tier", TIER_PLAIN);
             p.provider = o.optString("provider", "");
             p.matchTitle = o.optString("matchTitle", "");
@@ -792,41 +807,72 @@ final class Lyrics {
     }
     private static void cachePut(Store store, String key, Parsed p) {
         try {
-            JSONObject all = cacheObj(store);
             JSONObject o = new JSONObject();
-            o.put("plain", p.plain); o.put("tier", p.tier);
-            o.put("provider", p.provider);
-            o.put("matchTitle", p.matchTitle);
-            o.put("matchArtist", p.matchArtist);
-            o.put("matchAlbum", p.matchAlbum);
-            o.put("matchDurationMs", p.matchDurationMs);
-            o.put("matchScore", p.matchScore);
-            o.put("sourceTier", p.sourceTier);
-            o.put("lang", p.detectedLang);
-            o.put("transSkipped", p.transSkipped);
+            // Store only what playback/candidate switching needs:
+            // timed lines OR plain (never both - plain duplicates
+            // the line text), non-empty roman/trans/parts only,
+            // non-default match metadata only. Raw provider
+            // payloads / candidate arrays are never cached.
+            if (p.lines.isEmpty() && !p.plain.isEmpty())
+                o.put("plain", p.plain);
+            o.put("tier", p.tier);
+            if (!p.provider.isEmpty()) o.put("provider", p.provider);
+            if (!p.matchTitle.isEmpty())
+                o.put("matchTitle", p.matchTitle);
+            if (!p.matchArtist.isEmpty())
+                o.put("matchArtist", p.matchArtist);
+            if (!p.matchAlbum.isEmpty())
+                o.put("matchAlbum", p.matchAlbum);
+            if (p.matchDurationMs > 0)
+                o.put("matchDurationMs", p.matchDurationMs);
+            if (p.matchScore >= 0) o.put("matchScore", p.matchScore);
+            if (p.sourceTier >= 0) o.put("sourceTier", p.sourceTier);
+            if (!p.detectedLang.isEmpty()) o.put("lang", p.detectedLang);
+            if (p.transSkipped) o.put("transSkipped", true);
             o.put("at", System.currentTimeMillis());
             JSONArray lines = new JSONArray();
             for (Line l : p.lines) {
                 JSONObject lo = new JSONObject();
-                lo.put("at", l.atMs); lo.put("end", l.endMs);
-                lo.put("text", l.text); lo.put("roman", l.roman);
-                lo.put("trans", l.trans);
-                JSONArray parts = new JSONArray();
-                for (Part part : l.parts) {
-                    JSONObject po = new JSONObject();
-                    po.put("t", part.text); po.put("s", part.startMs);
-                    po.put("e", part.endMs); parts.put(po);
+                lo.put("at", l.atMs);
+                if (l.endMs > 0) lo.put("end", l.endMs);
+                lo.put("text", l.text);
+                if (!l.roman.isEmpty()) lo.put("roman", l.roman);
+                if (!l.trans.isEmpty()) lo.put("trans", l.trans);
+                if (!l.parts.isEmpty()) {
+                    JSONArray parts = new JSONArray();
+                    for (Part part : l.parts) {
+                        JSONObject po = new JSONObject();
+                        po.put("t", part.text);
+                        po.put("s", part.startMs);
+                        po.put("e", part.endMs); parts.put(po);
+                    }
+                    lo.put("parts", parts);
                 }
-                lo.put("parts", parts); lines.put(lo);
+                lines.put(lo);
             }
             o.put("lines", lines);
+            int entryBytes = o.toString().length();
+            if (LyricsCache.entryTooLarge(entryBytes)) {
+                DebugLog.log("LYRICS", "cache skip oversized entry "
+                        + entryBytes + "B > "
+                        + LyricsCache.MAX_ENTRY_BYTES + "B cap");
+                return; // playback continues from memory
+            }
+            JSONObject all = cacheObj(store);
             all.put(key, o);
-            while (all.length() > 50) {
+            // Evict oldest until entry-count AND total-size caps
+            // hold. This also self-heals a pre-cap oversized blob
+            // (e.g. 366KB) on the next put. The just-added entry
+            // is newest, so it is evicted last.
+            while (all.length() > LyricsCache.MAX_ENTRIES
+                    || all.toString().length()
+                            > LyricsCache.MAX_TOTAL_BYTES) {
                 String oldest = null; long oldestAt = Long.MAX_VALUE;
                 JSONArray names = all.names();
-                if (names == null) break;
+                if (names == null || names.length() <= 1) break;
                 for (int i = 0; i < names.length(); i++) {
                     String k = names.optString(i);
+                    if (k.equals(key)) continue;
                     JSONObject v = all.optJSONObject(k);
                     long at = v == null ? 0 : v.optLong("at", 0);
                     if (at < oldestAt) { oldestAt = at; oldest = k; }
@@ -839,12 +885,25 @@ final class Lyrics {
     }
 
     // ---------- now playing ----------
+    private static volatile long notifAccessAtMs = 0;
+    private static volatile boolean notifAccessCached = false;
     static boolean hasNotificationAccess(Context ctx) {
+        // Cached 5s: this ran on every 33ms lyrics frame and
+        // Settings.Secure.getString is a content-provider IPC.
+        // A grant/revoke still lands within 5s (and the
+        // listener connect/disconnect callbacks refresh sooner
+        // via invalidateMediaCache paths).
+        long now = SystemClock.elapsedRealtime();
+        if (now - notifAccessAtMs < 5000 && notifAccessAtMs != 0)
+            return notifAccessCached;
         try {
             String enabled = Settings.Secure.getString(
                     ctx.getContentResolver(), "enabled_notification_listeners");
-            return enabled != null && enabled.contains(ctx.getPackageName());
-        } catch (Throwable t) { return false; }
+            notifAccessCached = enabled != null
+                    && enabled.contains(ctx.getPackageName());
+        } catch (Throwable t) { notifAccessCached = false; }
+        notifAccessAtMs = now;
+        return notifAccessCached;
     }
     static final class Song {
         String title = "", artist = "", album = "", pkg = "";
@@ -893,7 +952,10 @@ final class Lyrics {
     /** Mark the cached controller selection stale; the next
      *  nowPlaying() rescans active sessions once. */
     static void invalidateMediaCache() {
-        synchronized (MEDIA_LOCK) { mediaCacheDirty = true; }
+        synchronized (MEDIA_LOCK) {
+            mediaCacheDirty = true; metaController = null;
+            metaTitle = "";
+        }
     }
     /** Master OFF: unregister every media callback/listener so
      *  no media-session listening remains at all. */
@@ -922,27 +984,54 @@ final class Lyrics {
         watchedControllers.clear();
         cachedController = null;
     }
+    // Cached metadata for the selected controller: title/artist/
+    // album/duration only change on onMetadataChanged, which
+    // invalidates mediaCacheDirty. Between callbacks a frame
+    // needs only PlaybackState (position/playing), not a fresh
+    // getMetadata() Binder IPC + trim allocations every 33ms.
+    private static MediaController metaController;
+    private static String metaTitle = "", metaArtist = "",
+            metaAlbum = "", metaPkg = "";
+    private static long metaDurationMs = 0;
     private static Song songFromController(MediaController c) {
+        return songFromController(c, false);
+    }
+    private static Song songFromController(MediaController c,
+            boolean useMetaCache) {
         if (c == null) return null;
-        MediaMetadata md = c.getMetadata();
-        if (md == null) return null;
-        String title = md.getString(MediaMetadata.METADATA_KEY_TITLE);
-        if (title == null || title.trim().isEmpty())
-            title = md.getString(
-                    MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
-        if (title == null || title.trim().isEmpty()) return null;
         Song s = new Song();
-        s.title = title.trim();
-        s.artist = firstNonEmpty(
-                md.getString(MediaMetadata.METADATA_KEY_ARTIST),
-                md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST),
-                md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE));
-        s.album = firstNonEmpty(
-                md.getString(MediaMetadata.METADATA_KEY_ALBUM), "");
-        s.durationMs = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
-        if (s.durationMs < 0 || s.durationMs > 3L * 3600 * 1000)
-            s.durationMs = 0; // unknown/implausible: no penalty
-        s.pkg = c.getPackageName();
+        if (useMetaCache && c == metaController
+                && !metaTitle.isEmpty()) {
+            s.title = metaTitle; s.artist = metaArtist;
+            s.album = metaAlbum; s.durationMs = metaDurationMs;
+            s.pkg = metaPkg;
+        } else {
+            MediaMetadata md = c.getMetadata();
+            if (md == null) return null;
+            String title = md.getString(
+                    MediaMetadata.METADATA_KEY_TITLE);
+            if (title == null || title.trim().isEmpty())
+                title = md.getString(
+                        MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
+            if (title == null || title.trim().isEmpty()) return null;
+            s.title = title.trim();
+            s.artist = firstNonEmpty(
+                    md.getString(MediaMetadata.METADATA_KEY_ARTIST),
+                    md.getString(
+                            MediaMetadata.METADATA_KEY_ALBUM_ARTIST),
+                    md.getString(
+                            MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE));
+            s.album = firstNonEmpty(
+                    md.getString(MediaMetadata.METADATA_KEY_ALBUM), "");
+            s.durationMs = md.getLong(
+                    MediaMetadata.METADATA_KEY_DURATION);
+            if (s.durationMs < 0 || s.durationMs > 3L * 3600 * 1000)
+                s.durationMs = 0; // unknown/implausible: no penalty
+            s.pkg = c.getPackageName();
+            metaController = c; metaTitle = s.title;
+            metaArtist = s.artist; metaAlbum = s.album;
+            metaDurationMs = s.durationMs; metaPkg = s.pkg;
+        }
         PlaybackState ps = c.getPlaybackState();
         if (ps != null) {
             s.playing = ps.getState() == PlaybackState.STATE_PLAYING
@@ -974,7 +1063,7 @@ final class Lyrics {
         try {
             synchronized (MEDIA_LOCK) {
                 if (!mediaCacheDirty && cachedController != null) {
-                    Song s = songFromController(cachedController);
+                    Song s = songFromController(cachedController, true);
                     if (s != null) return s;
                     mediaCacheDirty = true; // stale: rescan below
                 }
@@ -1111,13 +1200,17 @@ final class Lyrics {
     /** Display lines for the current position: [main, translation]. */
     /** True when two lines are the same text (case/punctuation
      *  aside) — used to suppress a duplicate translation line. */
+    private static final Pattern NON_ALNUM =
+            Pattern.compile("[^\\p{L}\\p{N}]");
     static boolean sameLineText(String a, String b) {
         if (a == null || b == null) return true;
-        String na = a.toLowerCase(java.util.Locale.US)
-                .replaceAll("[^\\p{L}\\p{N}]", "");
-        String nb = b.toLowerCase(java.util.Locale.US)
-                .replaceAll("[^\\p{L}\\p{N}]", "");
-        return na.isEmpty() || na.equals(nb);
+        if (a.isEmpty() || a.equals(b)) return true;
+        String na = NON_ALNUM.matcher(
+                a.toLowerCase(java.util.Locale.US)).replaceAll("");
+        if (na.isEmpty()) return true;
+        String nb = NON_ALNUM.matcher(
+                b.toLowerCase(java.util.Locale.US)).replaceAll("");
+        return na.equals(nb);
     }
     private static String[] displayLines(Context ctx, Store store) {
         return displayLines(ctx, store, nowPlaying(ctx));
@@ -1171,14 +1264,20 @@ final class Lyrics {
                     if (!local.isEmpty()) main = local;
                 }
             }
-            String detected = p.detectedLang.isEmpty()
-                    ? detectLang(lyricText(p)) : p.detectedLang;
-            boolean skipTrans = sameLang(detected,
-                    store.getStr("lyrics_translate_lang", "en"));
-            String tr = trans && !skipTrans ? l.trans.trim() : "";
-            // Second line only when a real, different translation
-            // exists (never a duplicate of the main line).
-            if (sameLineText(tr, main)) tr = "";
+            // Translation work only when enabled AND this line
+            // actually has one: detectLang(lyricText(p)) rebuilt
+            // the whole lyric text every frame otherwise.
+            String tr = "";
+            if (trans && !l.trans.trim().isEmpty()) {
+                String detected = p.detectedLang.isEmpty()
+                        ? detectLang(lyricText(p)) : p.detectedLang;
+                if (!sameLang(detected,
+                        store.getStr("lyrics_translate_lang", "en")))
+                    tr = l.trans.trim();
+                // Second line only when a real, different
+                // translation exists (never a duplicate).
+                if (!tr.isEmpty() && sameLineText(tr, main)) tr = "";
+            }
             return new String[]{main.trim(), tr};
         }
         if (!p.plain.trim().isEmpty()
@@ -1433,7 +1532,7 @@ final class Lyrics {
         boolean romanShown = store.getBool("lyrics_romanization", false)
                 && !l.roman.trim().isEmpty() && !isLatinText(l.text);
         long pos = s.positionMs + off;
-        int idx = p.lines.indexOf(l);
+        int idx = lineIndexAt(p.lines, s.positionMs, off);
         long next = idx + 1 < p.lines.size()
                 ? p.lines.get(idx + 1).atMs
                 : (l.endMs > l.atMs ? l.endMs : l.atMs + 3000);
@@ -1493,7 +1592,7 @@ final class Lyrics {
         if (!LyricAnimations.animated(type, false))
             return l.atMs + ":t-none";
         if (LyricAnimations.TYPEWRITER.equals(type)) {
-            int idx = p.lines.indexOf(l);
+            int idx = lineIndexAt(p.lines, s.positionMs, off);
             long next = idx + 1 < p.lines.size()
                     ? p.lines.get(idx + 1).atMs
                     : (l.endMs > l.atMs ? l.endMs : l.atMs + 3000);
@@ -1515,7 +1614,20 @@ final class Lyrics {
         Song song; String plain = ""; CharSequence rich = "";
         String richKey = ""; AnimState anim = new AnimState();
         NotifInfo notif;
+        /** rich is the identical object as last frame: caller
+         *  must not setText() it again. */
+        boolean richUnchanged = false;
     }
+    // Last built rich text + notification, reused verbatim while
+    // their identity key is unchanged. richFrom() allocates a
+    // SpannableStringBuilder + one span per part; at 33ms that
+    // was rebuilt (and discarded by the caller) even between
+    // richKey buckets. Frame.richUnchanged lets the caller skip
+    // setText entirely.
+    private static String lastRichCacheKey = "";
+    private static CharSequence lastRichCache = "";
+    private static String lastNotifCacheKey = "";
+    private static NotifInfo lastNotifCache;
     static Frame frame(Context ctx, Store store) {
         Frame f = new Frame();
         if (!masterOn(store)) return f;
@@ -1523,22 +1635,61 @@ final class Lyrics {
         if (f.song == null) return f;
         String[] d = displayLines(ctx, store, f.song);
         f.plain = plainFromDisplay(d, store);
-        f.rich = richFrom(store, f.song, d);
         f.richKey = richKey(store, f.song);
+        String richCacheKey = f.song.key() + "|" + f.plain + "|"
+                + f.richKey + "|" + syllableAnim(store) + "|"
+                + textAnim(store) + "|"
+                + store.getBool("lyrics_trans_second_line", true)
+                + "|" + store.getInt("lyrics_trans_size_pct", 80)
+                + "|" + store.getBool("lyrics_romanization", false);
+        synchronized (Lyrics.class) {
+            if (richCacheKey.equals(lastRichCacheKey)) {
+                f.rich = lastRichCache; f.richUnchanged = true;
+            }
+        }
+        if (!f.richUnchanged) {
+            f.rich = richFrom(store, f.song, d);
+            synchronized (Lyrics.class) {
+                lastRichCacheKey = richCacheKey;
+                lastRichCache = f.rich;
+            }
+        }
         f.anim = animState(store, f.song);
-        f.notif = notificationInfo(store, f.song, d);
+        String prov; synchronized (Lyrics.class) { prov = currentProvider; }
+        String notifKey = f.song.key() + "|" + f.plain + "|" + prov;
+        synchronized (Lyrics.class) {
+            if (notifKey.equals(lastNotifCacheKey))
+                f.notif = lastNotifCache;
+        }
+        if (f.notif == null) {
+            f.notif = notificationInfo(store, f.song, d);
+            synchronized (Lyrics.class) {
+                lastNotifCacheKey = notifKey;
+                lastNotifCache = f.notif;
+            }
+        }
         return f;
     }
     /** Overlay tick for lyrics: fast only while an animated lyric
      *  effect is selected; repaint still gated by richKey. Refresh
      *  -rate option caps at ~30fps to protect battery. */
     static int tickIntervalMs(Store store) {
+        return tickIntervalMs(store, true);
+    }
+    /** Foreground: user's smooth rate. Background: throttled
+     *  (BackgroundCpu.lyricsIntervalMs) — the overlay over other
+     *  apps does not need 30fps karaoke. */
+    static int tickIntervalMs(Store store, boolean foreground) {
         if (!masterOn(store)) return 60000; // fast loop must not run
-        if (introActive()) return 100; // expire the intro on time
-        if (!LyricAnimations.needsFastTick(syllableAnim(store),
-                textAnim(store))) return 500;
-        if (store.getBool("lyrics_refresh_rate", false)) return 33;
-        return 60;
+        if (introActive())
+            return foreground ? 100 : 160; // expire intro on time
+        boolean animated = LyricAnimations.needsFastTick(
+                syllableAnim(store), textAnim(store));
+        if (!animated)
+            return BackgroundCpu.lyricsIntervalMs(500, foreground,
+                    false);
+        int fg = store.getBool("lyrics_refresh_rate", false) ? 33 : 60;
+        return BackgroundCpu.lyricsIntervalMs(fg, foreground, true);
     }
     static String editorStatus(Context ctx, Store store) {
         return editorStatus(ctx, store, nowPlaying(ctx));
