@@ -162,6 +162,21 @@ final class BlobStore {
     /** Background trim (v1.9.1): flush dirty blobs, then drop the
      *  in-memory copies (lyrics cache/history strings). Next read
      *  reloads from disk; no data loss. Returns bytes released. */
+    /** Per-file size breakdown for the trim log, so a blobKB
+     *  jump names its file: lyrics_cache=368KB daily_totals=..
+     *  Cached length wins; unloaded files use disk length. */
+    synchronized String sizesSummary() {
+        StringBuilder sb = new StringBuilder();
+        for (String k : KEYS) {
+            String v = cache.get(k);
+            long bytes = v != null ? v.length()
+                    : fileFor(k).length();
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(k).append('=').append(bytes / 1024)
+                    .append("KB");
+        }
+        return sb.toString();
+    }
     synchronized long trimMemory() {
         flushAll();
         long bytes = 0;

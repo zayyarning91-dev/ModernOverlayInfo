@@ -191,6 +191,7 @@ final class Store {
     }
     BlobStore blobs() { return blobsFor(filesDir); }
     /** Drop heavy in-memory blob copies + parsed JSON caches. */
+    String blobSizesSummary() { return blobs().sizesSummary(); }
     long trimMemory() {
         long bytes = blobs().trimMemory();
         colorsCache = null; animsCache = null; visCache = null;

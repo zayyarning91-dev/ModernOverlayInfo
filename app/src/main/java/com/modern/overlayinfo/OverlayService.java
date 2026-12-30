@@ -1569,11 +1569,21 @@ public class OverlayService extends Service {
      *  changed. Pure/testable. Alpha compared exactly: it is
      *  derived deterministically from the opacity setting, so
      *  an equal alpha never needs updateViewLayout. */
+    /** Flags WE control. WindowManagerGlobal.addView() adds
+     *  FLAG_HARDWARE_ACCELERATED (0x01000000) to params.flags
+     *  itself; comparing it made every freshly added window
+     *  look changed (log: flags 0x128->0x1000128) and fire a
+     *  redundant updateViewLayout right after addView. */
+    static int controlledFlags(int flags) {
+        return flags & ~WindowManager.LayoutParams
+                .FLAG_HARDWARE_ACCELERATED;
+    }
     static boolean geometryChanged(int ax, int ay, int aw, int ah,
             float aAlpha, int aFlags, int x, int y, int w, int h,
             float alpha, int flags) {
         return ax != x || ay != y || aw != w || ah != h
-                || aAlpha != alpha || aFlags != flags;
+                || aAlpha != alpha
+                || controlledFlags(aFlags) != controlledFlags(flags);
     }
     private void applyWindowGeometry(LabelWindow w, int x, int y,
             int width, int height, float alpha, Store.Mode m) {
@@ -1619,7 +1629,11 @@ public class OverlayService extends Service {
         // Recorded only after addView/updateViewLayout succeeded.
         w.appliedX = x; w.appliedY = y; w.appliedW = width;
         w.appliedH = height;
-        w.appliedAlpha = alpha; w.appliedFlags = flags;
+        w.appliedAlpha = alpha;
+        // Record what WindowManager actually holds after
+        // addView/updateViewLayout (incl. its own HW-accel bit),
+        // not just what we asked for.
+        w.appliedFlags = w.params.flags;
     }
     /** Drag a label window: only ITS group moves. Left group saves
      *  Left X/Y, Right group saves Right X/Y, current mode only. */

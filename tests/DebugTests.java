@@ -3438,6 +3438,20 @@ public class DebugTests {
                         54,0,279,-2,1f,16)
                     &&OverlayService.geometryChanged(54,0,279,-2,1f,8,
                         55,0,279,-2,1f,8));
+                ok("geometry hw-accel flag ignored",
+                    !OverlayService.geometryChanged(54,0,279,-2,1f,0x128,
+                        54,0,279,-2,1f,0x1000128)
+                    &&OverlayService.controlledFlags(0x1000128)==0x128
+                    &&OverlayService.geometryChanged(54,0,279,-2,1f,0x128,
+                        54,0,279,-2,1f,0x1000118));
+                ok("playback cache extrapolation",
+                    Lyrics.playbackCacheFresh(1000,2000)
+                    &&!Lyrics.playbackCacheFresh(1000,2500)
+                    &&!Lyrics.playbackCacheFresh(0,1000)
+                    &&Lyrics.extrapolatedPositionMs(10000,1000,3000,1f,true,60000)==12000
+                    &&Lyrics.extrapolatedPositionMs(10000,1000,3000,2f,true,60000)==14000
+                    &&Lyrics.extrapolatedPositionMs(10000,1000,3000,1f,false,60000)==10000
+                    &&Lyrics.extrapolatedPositionMs(59000,1000,9000,1f,true,60000)==60000);
                 ok("lyrics cache caps",
                     LyricsCache.MAX_ENTRY_BYTES==65536
                     &&LyricsCache.MAX_TOTAL_BYTES==262144

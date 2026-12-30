@@ -666,10 +666,13 @@ final class Lyrics {
     static String cacheTtlLabel(int d) { return LyricsCache.cacheTtlLabel(d); }
     /** Delete expired cache entries. Manual overrides are NOT cache:
      *  they survive and refetch by ref when their lyrics expired. */
+    /** Startup/load prune: expired entries AND already-persisted
+     *  oversized entries (pre-cap blobs, e.g. 368KB) are removed
+     *  here, not only on the next cachePut. Caps: per-entry
+     *  64KB, total 256KB, 50 entries, oldest evicted first. */
     static int pruneExpiredCache(Store store) {
         if (!masterOn(store)) return 0; // no cache work while OFF
         int ttl = cacheTtlDays(store);
-        if (ttl <= 0) return 0;
         try {
             JSONObject all = cacheObj(store);
             JSONArray names = all.names();
@@ -681,9 +684,30 @@ final class Lyrics {
                 String k = names.optString(i);
                 JSONObject v = all.optJSONObject(k);
                 long at = v == null ? 0 : v.optLong("at", 0);
-                if (cacheExpired(at, now, ttl)) {
+                boolean expired = ttl > 0
+                        && cacheExpired(at, now, ttl);
+                boolean oversized = v != null && LyricsCache
+                        .entryTooLarge(v.toString().length());
+                if (expired || oversized) {
                     all.remove(k); removed++; removedKeys.add(k);
                 }
+            }
+            // Total/count caps on the persisted blob as loaded.
+            while (all.length() > LyricsCache.MAX_ENTRIES
+                    || all.toString().length()
+                            > LyricsCache.MAX_TOTAL_BYTES) {
+                String oldest = null; long oldestAt = Long.MAX_VALUE;
+                JSONArray ns = all.names();
+                if (ns == null || ns.length() == 0) break;
+                for (int i = 0; i < ns.length(); i++) {
+                    String k = ns.optString(i);
+                    JSONObject v = all.optJSONObject(k);
+                    long at = v == null ? 0 : v.optLong("at", 0);
+                    if (at < oldestAt) { oldestAt = at; oldest = k; }
+                }
+                if (oldest == null) break;
+                all.remove(oldest); removed++;
+                removedKeys.add(oldest);
             }
             if (removed > 0) {
                 store.putStr("lyrics_cache", all.toString());
@@ -697,8 +721,11 @@ final class Lyrics {
                         clearIntroLocked();
                     }
                 }
-                DebugLog.log("LYRICS", "cache auto-delete removed "
-                        + removed + " expired (ttl " + ttl + "d)");
+                DebugLog.log("LYRICS", "cache prune removed "
+                        + removed + " (expired/oversized, ttl "
+                        + ttl + "d, now " + all.length()
+                        + " entries " + (all.toString().length() / 1024)
+                        + "KB)");
             }
             return removed;
         } catch (Throwable t) { return 0; }
@@ -908,7 +935,12 @@ final class Lyrics {
     static final class Song {
         String title = "", artist = "", album = "", pkg = "";
         long durationMs = 0, positionMs = 0; boolean playing = false;
-        String key() { return cacheKey(artist, title, album, durationMs); }
+        private String cachedKey;
+        String key() { // memoized: norm() regexes ran per frame
+            if (cachedKey == null)
+                cachedKey = cacheKey(artist, title, album, durationMs);
+            return cachedKey;
+        }
     }
     // Phase 4: cached MediaController(s) + Callback invalidation.
     // The fast loop used to call getActiveSessions() several times
@@ -954,8 +986,35 @@ final class Lyrics {
     static void invalidateMediaCache() {
         synchronized (MEDIA_LOCK) {
             mediaCacheDirty = true; metaController = null;
-            metaTitle = "";
+            metaTitle = ""; psController = null; psCachedAtMs = 0;
         }
+    }
+    // Cached PlaybackState snapshot (1.5s): getPlaybackState()
+    // is Binder IPC and ran every lyrics frame. Between
+    // callbacks position is extrapolated from the snapshot;
+    // any metadata/state/session callback invalidates it, so
+    // seek/pause/track-change still land immediately.
+    private static MediaController psController;
+    private static boolean psPlaying;
+    private static long psPositionMs, psUpdateElapsedMs;
+    private static float psSpeed = 1f;
+    private static long psCachedAtMs = 0;
+    static final long PS_CACHE_MS = 1500;
+    /** Pure: is a playback snapshot still usable? */
+    static boolean playbackCacheFresh(long cachedAtMs, long nowMs) {
+        return cachedAtMs > 0 && nowMs - cachedAtMs < PS_CACHE_MS;
+    }
+    /** Pure: live position from a snapshot + elapsed time. */
+    static long extrapolatedPositionMs(long posMs, long updateMs,
+            long nowMs, float speed, boolean playing,
+            long durationMs) {
+        long pos = posMs;
+        if (playing && updateMs > 0 && nowMs > updateMs)
+            pos += (long) ((nowMs - updateMs) * speed);
+        pos = Math.max(0, pos);
+        if (durationMs > 0 && pos > durationMs + 5000)
+            pos = durationMs;
+        return pos;
     }
     /** Master OFF: unregister every media callback/listener so
      *  no media-session listening remains at all. */
@@ -1032,20 +1091,30 @@ final class Lyrics {
             metaArtist = s.artist; metaAlbum = s.album;
             metaDurationMs = s.durationMs; metaPkg = s.pkg;
         }
+        long nowElapsed = SystemClock.elapsedRealtime();
+        if (useMetaCache && c == psController
+                && playbackCacheFresh(psCachedAtMs, nowElapsed)) {
+            s.playing = psPlaying;
+            s.positionMs = extrapolatedPositionMs(psPositionMs,
+                    psUpdateElapsedMs, nowElapsed, psSpeed,
+                    psPlaying, s.durationMs);
+            return s; // no Binder IPC this frame
+        }
         PlaybackState ps = c.getPlaybackState();
         if (ps != null) {
             s.playing = ps.getState() == PlaybackState.STATE_PLAYING
                     || ps.getState() == PlaybackState.STATE_BUFFERING;
             long pos = ps.getPosition();
             if (pos >= 0) {
-                if (s.playing && ps.getLastPositionUpdateTime() > 0)
-                    pos += (long) ((SystemClock.elapsedRealtime()
-                            - ps.getLastPositionUpdateTime())
-                            * ps.getPlaybackSpeed());
-                s.positionMs = Math.max(0, pos);
-                if (s.durationMs > 0
-                        && s.positionMs > s.durationMs + 5000)
-                    s.positionMs = s.durationMs;
+                s.positionMs = extrapolatedPositionMs(pos,
+                        ps.getLastPositionUpdateTime(), nowElapsed,
+                        ps.getPlaybackSpeed(), s.playing,
+                        s.durationMs);
+                psController = c; psPlaying = s.playing;
+                psPositionMs = pos;
+                psUpdateElapsedMs = ps.getLastPositionUpdateTime();
+                psSpeed = ps.getPlaybackSpeed();
+                psCachedAtMs = nowElapsed;
             }
         }
         return s;

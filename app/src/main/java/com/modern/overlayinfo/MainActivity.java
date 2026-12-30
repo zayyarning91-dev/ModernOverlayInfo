@@ -406,6 +406,9 @@ public class MainActivity extends Activity {
         boolean lyricVisible = OverlayService.lyricWindowVisible();
         Lyrics.trimMemory(this, aggressive, lyricVisible);
         Precise.trim();
+        // Breakdown BEFORE trim clears the in-memory copies.
+        String blobBreakdown = store != null
+                ? store.blobSizesSummary() : "";
         long blobBytes = store != null ? store.trimMemory() : 0;
         DebugLog.trimMemory(aggressive);
         try {
@@ -414,7 +417,8 @@ public class MainActivity extends Activity {
             android.os.Debug.getMemoryInfo(mi);
             DebugLog.log("SYSTEM", "background trim aggressive="
                     + aggressive + " lyricVisible=" + lyricVisible
-                    + " blobKB=" + (blobBytes / 1024) + " "
+                    + " blobKB=" + (blobBytes / 1024)
+                    + " blobs[" + blobBreakdown + "] "
                     + memoryBreakdownText(mi.getTotalPss(),
                             mi.nativePss, mi.dalvikPss, mi.otherPss));
         } catch (Throwable ignored) {}
