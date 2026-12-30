@@ -559,13 +559,13 @@ public class DebugTests {
         ok("gate both off hidden",!Store.preciseAvailable(false,true,false,true));
         ok("gate on not granted",!Store.preciseAvailable(true,false,true,false));
         // Changelog: latest first, current version present.
-        eq("changelog latest",Changelog.latestVersion(),"v1.10.21-stable");
+        eq("changelog latest",Changelog.latestVersion(),"v1.10.22-stable");
         ok("changelog has 1.6.7",Changelog.hasVersion("1.6.7-beta"));
         ok("changelog has 1.6.6",Changelog.hasVersion("1.6.6-beta"));
         ok("changelog has 1.6.5",Changelog.hasVersion("v1.6.5-beta"));
         ok("changelog has 1.6.4",Changelog.hasVersion("v1.6.4-beta"));
         ok("changelog newest first",Changelog.entries().get(0).version
-            .equals("v1.10.21-stable") && Changelog.entries().size()>=5);
+            .equals("v1.10.22-stable") && Changelog.entries().size()>=5);
         // Notification: short collapsed, separate expanded lines, honest.
         NotificationText.Result nr=NotificationText.charging(96,"AC",
             "PD PPS 8.67V 1.24A \u00b7 11W","8.67V-1.24A \u00b7 11W",
@@ -783,7 +783,7 @@ public class DebugTests {
             &&Changelog.hasVersion("1.9.3-stable")
             &&Changelog.hasVersion("1.9.2-stable")
             &&Changelog.hasVersion("1.9.1-beta")
-            &&Changelog.latestVersion().equals("v1.10.21-stable"));
+            &&Changelog.latestVersion().equals("v1.10.22-stable"));
         try {
             String sess=new String(java.nio.file.Files.readAllBytes(
                 java.nio.file.Paths.get("app/src/main/java/com/modern/overlayinfo/Sessions.java")),"UTF-8");
@@ -2648,7 +2648,7 @@ public class DebugTests {
                     .contains("CLOCK_TICK"));
             ok("r8 opt-in",build6.contains("MOI_R8")
                 &&build6.contains("proguard-rules.pro"));
-            ok("version code 93",build6.contains("VERSION_CODE=93"));
+            ok("version code 94",build6.contains("VERSION_CODE=94"));
         } catch (Exception e) { ok("phase6 source readable",false); }
 
         // ---- v1.9.1: compact pill / switch tap / memory trim ----
@@ -2727,10 +2727,10 @@ public class DebugTests {
                     main192.contains("lyricsMasterListener")
                     &&main192.contains("registerOnSharedPreferenceChangeListener")
                     &&main192.contains("refreshLyricsMasterRow"));
-                ok("stable naming",build192.contains("VERSION_NAME=1.10.21-stable")
-                    &&build192.contains("VERSION_CODE=93")
+                ok("stable naming",build192.contains("VERSION_NAME=1.10.22-stable")
+                    &&build192.contains("VERSION_CODE=94")
                     &&build192.contains("ModernOverlayInfo-stable.apk")
-                    &&Changelog.CURRENT_VERSION.equals("1.10.21-stable"));
+                    &&Changelog.CURRENT_VERSION.equals("1.10.22-stable"));
             } catch (Exception e) { ok("v192 source readable",false); }
         }
         // ---- v1.9.3-stable: Overlay switch/QS both-way sync ----
@@ -3702,9 +3702,43 @@ public class DebugTests {
                     bc21.contains("CONDITIONS_IN_FLIGHT")
                     &&bc21.contains("compareAndSet(false, true)"));
                 ok("anim geometry throttled + profiled",
-                    svc21.contains("lastAnimLayoutAt >= 33")
+                    svc21.contains("? 50 : 33")
                     &&svc21.contains("profileEnd(\"layoutWindows\""));
             } catch (Exception e) { ok("v11021 source readable "+e,false); }
+        }
+        // ---- v1.10.22: network true 1s speed ----
+        {
+            // 1s burst: 2.4MB rx + 0 tx in 1000ms -> MB/s, not KB/s
+            Battery.NetworkRate burst=Battery.computeNetworkRate(
+                1000000,0,10000,1000000+2516582,0,11000);
+            ok("network burst no reset",!burst.reset);
+            eq("network burst MB/s",Battery.rate(burst.totalBps),"2.4MB/s");
+            // 10.3s background tick delta: valid rate, no reset to 0
+            Battery.NetworkRate bg=Battery.computeNetworkRate(
+                0,0,0,1030000,0,10300);
+            ok("network 10.3s no reset",!bg.reset&&bg.totalBps>0);
+            eq("network 10.3s rate",Battery.rate(bg.totalBps),"98KB/s");
+            // >60s sleep gap: clean reset
+            Battery.NetworkRate gap=Battery.computeNetworkRate(
+                0,0,0,99999999,0,60001);
+            ok("network 60s gap resets",gap.reset&&gap.totalBps==0);
+            ok("network first sample resets",
+                Battery.computeNetworkRate(-1,-1,0,5,5,1000).reset);
+            try {
+                String svc22=java.nio.file.Files.readString(java.nio.file.Path.of(
+                    "app/src/main/java/com/modern/overlayinfo/OverlayService.java"));
+                String bat22=java.nio.file.Files.readString(java.nio.file.Path.of(
+                    "app/src/main/java/com/modern/overlayinfo/Battery.java"));
+                ok("network stale cutoff 60s",
+                    bat22.contains("NETWORK_STALE_MS = 60000")
+                    &&!bat22.contains("now - lastNetAt > 10000"));
+                ok("network fast loop 1s gated",
+                    svc22.contains("networkFastLoop")
+                    &&svc22.contains("handler.postDelayed(this, 1000)")
+                    &&svc22.contains("stopNetworkFastLoop();"));
+                ok("network anim geometry 50ms",
+                    svc22.contains("\"network\".equals(w.id) ? 50 : 33"));
+            } catch (Exception e) { ok("v11022 source readable "+e,false); }
         }
         System.out.println("RESULT pass="+pass+" fail="+fail);
         if(fail>0) System.exit(1);

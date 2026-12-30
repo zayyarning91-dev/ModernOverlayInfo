@@ -155,6 +155,29 @@ final class Battery {
         networkBelowSince = 0; networkShown = false;
     }
     private static long lastTrafficCheckAt = 0;
+    /** Only a real sleep/screen-off gap resets the baseline. The
+     *  old 10s cutoff fired on almost every 10s background tick
+     *  (real intervals 10025-10280ms), wiping speed to 0. */
+    static final long NETWORK_STALE_MS = 60000;
+    /** Pure network rate from two TrafficStats samples. reset=true
+     *  when there is no usable baseline (first sample or >60s gap):
+     *  caller re-baselines and reports 0 for that sample only. */
+    static final class NetworkRate {
+        final double rxBps, txBps, totalBps; final boolean reset;
+        NetworkRate(double rxBps, double txBps, boolean reset) {
+            this.rxBps = rxBps; this.txBps = txBps;
+            this.totalBps = rxBps + txBps; this.reset = reset;
+        }
+    }
+    static NetworkRate computeNetworkRate(long lastRx, long lastTx,
+            long lastAtMs, long rx, long tx, long nowMs) {
+        if (lastRx < 0 || nowMs - lastAtMs > NETWORK_STALE_MS)
+            return new NetworkRate(0, 0, true);
+        double dt = (nowMs - lastAtMs) / 1000.0;
+        if (dt <= 0) return new NetworkRate(0, 0, true);
+        return new NetworkRate(Math.max(0, rx - lastRx) / dt,
+                Math.max(0, tx - lastTx) / dt, false);
+    }
     static double networkTotalBps() { network(false); return lastNetTotalBps; }
     static String network() { return network(false); }
     static String network(boolean combine) {
@@ -166,15 +189,17 @@ final class Battery {
         lastTrafficCheckAt = now;
         long rx = TrafficStats.getTotalRxBytes(), tx = TrafficStats.getTotalTxBytes();
         if (rx < 0 || tx < 0) return combine ? lastNetCombined : lastNet;
-        if (lastRx >= 0 && now - lastNetAt > 10000) { lastRx = rx; lastTx = tx; lastNetAt = now; lastNetTotalBps = 0; }
-        else if (lastRx >= 0 && now - lastNetAt >= 900) {
-            double dt = (now - lastNetAt) / 1000.0;
-            long drx = Math.max(0, rx - lastRx), dtx = Math.max(0, tx - lastTx);
-            lastNet = "↓" + rate(drx / dt) + " ↑" + rate(dtx / dt);
-            lastNetCombined = rate((drx + dtx) / dt);
-            lastNetTotalBps = (drx + dtx) / dt;
+        NetworkRate r = computeNetworkRate(lastRx, lastTx, lastNetAt,
+                rx, tx, now);
+        if (r.reset) {
             lastRx = rx; lastTx = tx; lastNetAt = now;
-        } else if (lastRx < 0) { lastRx = rx; lastTx = tx; lastNetAt = now; }
+            lastNetTotalBps = 0;
+        } else if (now - lastNetAt >= 900) {
+            lastNet = "↓" + rate(r.rxBps) + " ↑" + rate(r.txBps);
+            lastNetCombined = rate(r.totalBps);
+            lastNetTotalBps = r.totalBps;
+            lastRx = rx; lastTx = tx; lastNetAt = now;
+        }
         return combine ? lastNetCombined : lastNet;
     }
     static String rate(double bps) {

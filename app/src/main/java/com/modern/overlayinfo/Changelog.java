@@ -9,8 +9,8 @@ import java.util.List;
 final class Changelog {
     /** Single version constant (manual build has no BuildConfig):
      *  build.sh VERSION_NAME must match this; the HTTP User-Agent
-     *  and Settings version derive from the same release. build.sh VERSION_CODE 93. */
-    static final String CURRENT_VERSION = "1.10.21-stable";
+     *  and Settings version derive from the same release. build.sh VERSION_CODE 94. */
+    static final String CURRENT_VERSION = "1.10.22-stable";
     static final class Entry {
         final String version;
         final String[] changes;
@@ -21,6 +21,10 @@ final class Changelog {
 
     static final Entry[] ENTRIES = {
         new Entry("v" + CURRENT_VERSION,
+            "Network label now shows true real-time 1-second speed: a lightweight 1s loop updates only the network label (foreground and background), so short MB/s bursts no longer average down to KB/s over the 5s/10s mode tick",
+            "Fixed background network speed resetting to 0: the stale-sample cutoff is now 60s instead of 10s, which fired on almost every 10s background tick",
+            "Network show/hide animation geometry updates throttled to 50ms to cut WindowManager churn (transform still every frame)"),
+        new Entry("v1.10.21-stable",
             "Debug-log fixes: no more PD PD in precise log, background trim log says background (not foreground), duplicate weather conditions fetch guarded so concurrent callers fetch once",
             "Full-time estimate smoothed during the first 30s of PD negotiation so it no longer jumps hours to minutes; power label always shows 1 decimal (-1.0W) so its width stays still",
             "Show/hide animation geometry updates throttled to about 30fps (transform still every frame) to cut WindowManager churn; debug CPU profile now also covers layout and UI refresh/page builds"),

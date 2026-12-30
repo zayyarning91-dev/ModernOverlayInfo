@@ -621,6 +621,7 @@ public class OverlayService extends Service {
         DebugLog.log("SYSTEM", "service stop"); DebugLog.flush();
         handler.removeCallbacksAndMessages(null);
         lyricsFastRunning = false;
+        networkFastRunning = false;
         stopAlertRingtone();
         cancelLyricNotification();
         hideOverlay(); hidePrompt();
@@ -716,6 +717,7 @@ public class OverlayService extends Service {
                     autoCheckRunning = false;
                     handler.removeCallbacks(lyricsFastLoop);
                     lyricsFastRunning = false;
+                    stopNetworkFastLoop();
                     handler.removeCallbacks(tickWatchdog);
                     watchdogRunning = false;
                     Lyrics.trimMemory(c, false, false);
@@ -773,6 +775,7 @@ public class OverlayService extends Service {
         overlayWanted = true; // windows are created by the segment diff
     }
     private void hideOverlay() {
+        stopNetworkFastLoop();
         hideBroadcast();
         overlayWanted = false;
         for (LabelWindow w : new ArrayList<>(windows.values())) removeWindow(w);
@@ -2079,13 +2082,15 @@ public class OverlayService extends Service {
             float f = TrafficAnimation.clampFraction((Float) v.getAnimatedValue());
             w.fraction = f;
             applyShowHideTransform(w, type, f); // every frame: smooth
-            // Geometry (WindowManager IPC) throttled to ~30fps:
-            // network show/hide logged update=96 over 2 cycles at
-            // display rate. Neighbours still move smoothly at
-            // 33ms steps; end/cancel handlers lay out final state.
+            // Geometry (WindowManager IPC) throttled: ~30fps
+            // generally, 50ms (~20fps) for network, whose
+            // show/hide still logged update=101 over 3 adds /
+            // 2 removes at 33ms. Transform stays every frame;
+            // end/cancel handlers lay out final state.
             long nowMs = System.currentTimeMillis();
             if (f <= 0f || f >= 1f
-                    || nowMs - w.lastAnimLayoutAt >= 33) {
+                    || nowMs - w.lastAnimLayoutAt
+                        >= ("network".equals(w.id) ? 50 : 33)) {
                 w.lastAnimLayoutAt = nowMs;
                 layoutWindows();
             }
@@ -2230,6 +2235,7 @@ public class OverlayService extends Service {
             lastSegModeId = cm.id; overlayEstablished = true;
             lastStyleSig = styleSig(cm); // snap styled fresh windows
             ensureLyricsFastLoop();
+            ensureNetworkFastLoop();
             return;
         }
         if (styleChanged) {
@@ -2373,6 +2379,7 @@ public class OverlayService extends Service {
             ensureAutoAnimation(w);
         lastSegModeId = cm.id;
         overlayEstablished = true;
+        ensureNetworkFastLoop();
     }
 
     // ---------- charging prompt ----------
@@ -2488,6 +2495,7 @@ public class OverlayService extends Service {
                         && windows.get("lyrics") != null
                         && !windows.get("lyrics").exiting)
                     ensureLyricsFastLoop();
+                ensureNetworkFastLoop();
                 if (b != null && b.pct >= 0 && b.pct < 15 && !b.pluggedIn())
                     interval = Math.max(interval, 5000);
                 if (!screenOn) interval = Math.max(interval, 60000);
@@ -2608,6 +2616,153 @@ public class OverlayService extends Service {
         long iv = Lyrics.tickIntervalMs(store, appForeground());
         DebugCounters.lyricsLastIntervalMs = iv;
         handler.postDelayed(lyricsFastLoop, iv);
+    }
+
+// ---------- network 1s fast loop (v1.10.22) ----------
+    // True real-time 1s speed: the mode tick (5s fg / 10s bg)
+    // averages short MB/s bursts down to KB/s. This loop reads
+    // TrafficStats every 1000ms and touches ONLY the network
+    // label window; other labels keep the normal tick. Runs
+    // only while network is in the current mode, screen on,
+    // overlay on and not charge-only (disabled = zero work).
+    private boolean networkFastRunning = false;
+    private final Runnable networkFastLoop = new Runnable() {
+        @Override public void run() {
+            if (!networkLoopActive()) {
+                networkFastRunning = false; return;
+            }
+            try {
+                long[] netTok = DebugLog.profileStart();
+                updateNetworkLabel();
+                DebugLog.profileEnd("networkFrame", netTok);
+            } catch (Throwable t) {
+                DebugLog.error("network fast loop", t);
+            }
+            if (networkLoopActive())
+                handler.postDelayed(this, 1000);
+            else networkFastRunning = false;
+        }
+    };
+    private boolean networkLoopActive() {
+        if (destroyed || !screenOn || chargeOnly || store == null
+                || !store.overlayOn() || !overlayWanted)
+            return false;
+        return store.currentMode().allLabels().contains("network");
+    }
+    private void ensureNetworkFastLoop() {
+        if (!networkLoopActive()) { stopNetworkFastLoop(); return; }
+        if (networkFastRunning) return;
+        networkFastRunning = true;
+        handler.postDelayed(networkFastLoop, 1000);
+    }
+    private void stopNetworkFastLoop() {
+        handler.removeCallbacks(networkFastLoop);
+        networkFastRunning = false;
+    }
+    /** One 1s network sample applied to the network window only:
+     *  show/hide via the same >10KB/s + 3s debounce and per-label
+     *  visibility condition the tick uses, text/slot in place,
+     *  neighbours never redrawn except coordinator layout. */
+    private void updateNetworkLabel() {
+        Store.Mode cm = store.currentMode();
+        boolean combine = store.getBool("combine_traffic", false);
+        String text = Battery.network(combine);
+        double totalBps = Battery.networkTotalBps(); // 900ms cache: same sample
+        boolean visible = Battery.networkVisibleDebounced(
+                totalBps, System.currentTimeMillis());
+        if (visible) {
+            LabelVisibility.Config vc = store.labelVisibility("network");
+            if (!LabelVisibility.ALWAYS.equals(vc.condition)) {
+                Battery b = new Battery(this);
+                visible = metrics.visibleWithHysteresis(
+                        "network", vc, b, text);
+            }
+        }
+        LabelWindow w = windows.get("network");
+        if (!visible) {
+            if (w != null && !w.preview && !w.exiting) {
+                DebugLog.log("OVERLAY", "label hide network reason="
+                        + "traffic <=10KB/s (debounced)");
+                LabelAnimations.Config cfg =
+                        store.labelAnimation("network");
+                if (cfg.active())
+                    startShowHideAnimation(w, false, cfg);
+                else { removeWindow(w); refreshSeparators();
+                    layoutWindows(); }
+            }
+            return;
+        }
+        if (w != null && w.preview) {
+            w.preview = false;
+            if (w.hold != null) {
+                handler.removeCallbacks(w.hold); w.hold = null;
+            }
+            if (w.autoRun != null) {
+                handler.removeCallbacks(w.autoRun); w.autoRun = null;
+            }
+            w.autoSig = null;
+            if (w.exiting) startShowHideAnimation(w, true,
+                    store.labelAnimation("network"));
+        }
+        boolean entering = false;
+        if (w == null) {
+            int group = cm.groupOf("network");
+            w = makeWindow("network", text, cm, group);
+            DebugLog.log("OVERLAY", "label show network '"
+                    + text + "'");
+            List<String> groupLabels = cm.groupList(group);
+            int insertAt = windowOrder.size();
+            int labelIdx = groupLabels.indexOf("network");
+            if (labelIdx >= 0) {
+                for (int i = labelIdx + 1;
+                        i < groupLabels.size(); i++) {
+                    int at = windowOrder.indexOf(groupLabels.get(i));
+                    if (at >= 0) { insertAt = at; break; }
+                }
+            } else if (group == Store.Mode.GROUP_LEFT) insertAt = 0;
+            windowOrder.add(Math.max(0,
+                    Math.min(insertAt, windowOrder.size())), "network");
+            refreshSeparators();
+            resetSlotExact(w);
+            LabelAnimations.Config cfg =
+                    store.labelAnimation("network");
+            boolean generic = cfg.active();
+            w.fraction = generic ? 0f : 1f;
+            entering = generic;
+        } else if (w.exiting) {
+            // Traffic came back mid hide-animation: reverse it.
+            startShowHideAnimation(w, true,
+                    store.labelAnimation("network"));
+        }
+        boolean changed = !text.equals(w.lastText);
+        boolean viewStale = !android.text.TextUtils.equals(
+                text, w.tv.getText());
+        if (changed || viewStale) {
+            w.lastText = text;
+            w.tv.setText(text);
+            DebugLog.overlay("network", "text", "'" + text + "'");
+            int slotBefore = w.slotW;
+            w.slotW = w.slot.update(naturalWidth(w),
+                    System.currentTimeMillis());
+            if (w.slotW < slotBefore)
+                DebugCounters.slotShrinks.incrementAndGet();
+            LabelAnimations.Config cfg =
+                    store.labelAnimation("network");
+            if (changed && cfg.active() && !cfg.autoTrigger()
+                    && !w.exiting && w.anim == null)
+                startValueAnimation(w, cfg, cfg.pickType(), true);
+        } else {
+            updateSlot(w, System.currentTimeMillis());
+        }
+        int col = LabelColors.resolve(this, store, "network");
+        if (w.tv.getCurrentTextColor() != col)
+            w.tv.setTextColor(col);
+        if (w.slotW == 0) resetSlotExact(w);
+        layoutWindows();
+        if (entering)
+            startShowHideAnimation(w, true,
+                    store.labelAnimation("network"));
+        ensureAutoAnimation(w);
     }
 
     Battery tick(boolean force) {
