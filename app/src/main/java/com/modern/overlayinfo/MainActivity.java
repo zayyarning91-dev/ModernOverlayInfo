@@ -273,6 +273,7 @@ public class MainActivity extends Activity {
         showPageSafe(); // restore tab/subpage (Lyrics etc.), not Home
         refresher = new Runnable() {
             @Override public void run() {
+                long[] uiTok = DebugLog.profileStart();
                 try {
                     if (!foreground) return;
                     if ("home".equals(tab)) updateHomeLive();
@@ -281,7 +282,8 @@ public class MainActivity extends Activity {
                     else if ("charger".equals(subPage)) updateChargerLive();
                     else if (adjustOpen && previewText != null) updatePreview();
                 } catch (Throwable ignored) {
-                } finally { if (foreground) handler.postDelayed(this, 2000); }
+                } finally { DebugLog.profileEnd("uiRefresh", uiTok);
+                    if (foreground) handler.postDelayed(this, 2000); }
             }
         };
         handler.postDelayed(refresher, 2000);
@@ -369,10 +371,16 @@ public class MainActivity extends Activity {
     /** Pure memory breakdown text (JVM-testable), KB inputs. */
     static String memoryBreakdownText(int totalKb, int nativeKb,
                                       int dalvikKb, int otherKb) {
+        return memoryBreakdownText(totalKb, nativeKb, dalvikKb,
+                otherKb, "foreground");
+    }
+    static String memoryBreakdownText(int totalKb, int nativeKb,
+                                      int dalvikKb, int otherKb,
+                                      String state) {
         return (totalKb / 1024) + " MB PSS \u00b7 native "
                 + (nativeKb / 1024) + " \u00b7 Java "
                 + (dalvikKb / 1024) + " \u00b7 other "
-                + (otherKb / 1024) + " MB (foreground)";
+                + (otherKb / 1024) + " MB (" + state + ")";
     }
     /** Background release (v1.9.1, user meminfo: 85MB PSS, native
      *  64.6MB, bitmaps 24MB/40, Java 7.9MB, Activities 0): the
@@ -420,7 +428,8 @@ public class MainActivity extends Activity {
                     + " blobKB=" + (blobBytes / 1024)
                     + " blobs[" + blobBreakdown + "] "
                     + memoryBreakdownText(mi.getTotalPss(),
-                            mi.nativePss, mi.dalvikPss, mi.otherPss));
+                            mi.nativePss, mi.dalvikPss, mi.otherPss,
+                            "background"));
         } catch (Throwable ignored) {}
     }
     @Override public void onConfigurationChanged(Configuration newConfig) {
@@ -923,6 +932,7 @@ public class MainActivity extends Activity {
      *  on bad persisted data, log it and show a minimal safe page with
      *  working tab bar instead of dying before the user can open Debug. */
     void showPageSafe() {
+        long[] uiTok = DebugLog.profileStart();
         try { showCurrentPage(); }
         catch (Throwable t) {
             DebugLog.error("showPage " + tab + "/" + subPage, t);
@@ -942,7 +952,7 @@ public class MainActivity extends Activity {
                 pageHost.addView(page, new LinearLayout.LayoutParams(-1, -1));
                 if (navBar != null) { navBar.setVisibility(View.VISIBLE); buildNav(); }
             } catch (Throwable ignored) {}
-        }
+        } finally { DebugLog.profileEnd("uiShowPage", uiTok); }
     }
     void showTab(String target, boolean animate) {
         captureNavScroll();

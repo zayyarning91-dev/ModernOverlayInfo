@@ -32,6 +32,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -1699,7 +1700,24 @@ final class Broadcast {
      *  cache). Returns 1 ok, -1 network/offline, -2 no
      *  location/off. Sets the offline flag the banner reads;
      *  old cache is kept on failure. Background thread only. */
+    // In-flight guard: concurrent refreshDue + manual/app-open
+    // callers fired duplicate identical fetches ~370ms apart.
+    private static final AtomicBoolean CONDITIONS_IN_FLIGHT =
+            new AtomicBoolean(false);
+    static boolean conditionsInFlight() {
+        return CONDITIONS_IN_FLIGHT.get();
+    }
     static int refreshConditionsNow(Context ctx, Store s,
+                                    long nowMs) {
+        if (!CONDITIONS_IN_FLIGHT.compareAndSet(false, true)) {
+            DebugLog.log("BROADCAST",
+                    "conditions fetch skip in-flight");
+            return 0; // a fetch is already running; not an error
+        }
+        try { return refreshConditionsInner(ctx, s, nowMs); }
+        finally { CONDITIONS_IN_FLIGHT.set(false); }
+    }
+    private static int refreshConditionsInner(Context ctx, Store s,
                                     long nowMs) {
         if (!contentOn(s, "conditions")) return -2;
         if (!hasLocation(s)) {

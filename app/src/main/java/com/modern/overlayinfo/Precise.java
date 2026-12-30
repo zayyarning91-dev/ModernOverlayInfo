@@ -724,12 +724,12 @@ final class Precise {
                     lastOk = System.currentTimeMillis();
                     DebugLog.fetch("Root", true, fetchMs,
                             "mask=" + maskNames(fetchMask) + " " + lastTiming
-                            + " PD " + orDash(CACHE.get("pd_protocol"))
+                            + " pd=" + orDash(CACHE.get("pd_protocol"))
                             + " charger " + orDash(CACHE.get("charger_live"))
                             + (beforeRoot.equals(CACHE) ? " unchanged" : " changed"));
                     diag = "OK " + new java.text.SimpleDateFormat("HH:mm:ss", Locale.US)
                             .format(new Date(lastOk)) + " · Root"
-                            + " · PD " + orDash(CACHE.get("pd_protocol"))
+                            + " · " + orDash(CACHE.get("pd_protocol"))
                             + " · CPU " + orDash(CACHE.get("cpu_temp"))
                             + " · GPU " + orDash(CACHE.get("gpu"))
                             + " · FPS " + orDash(CACHE.get("fps"));
@@ -933,11 +933,11 @@ final class Precise {
                     DebugLog.fetch("Shizuku", true,
                             System.currentTimeMillis() - fetchStart,
                             "mask=" + maskNames(mask) + " " + lastTiming
-                            + " PD " + orDash(CACHE.get("pd_protocol"))
+                            + " pd=" + orDash(CACHE.get("pd_protocol"))
                             + " charger " + orDash(CACHE.get("charger_live")));
                     diag = "OK " + new java.text.SimpleDateFormat("HH:mm:ss", Locale.US)
                             .format(new Date(lastOk))
-                            + " · PD " + orDash(CACHE.get("pd_protocol"))
+                            + " · " + orDash(CACHE.get("pd_protocol"))
                             + " · CPU " + orDash(CACHE.get("cpu_temp"))
                             + " · GPU temp " + orDash(CACHE.get("gpu_temp"))
                             + " · GPU " + orDash(CACHE.get("gpu"))
@@ -1279,7 +1279,7 @@ final class Precise {
         accessCacheAt = System.currentTimeMillis();
         publishSnapshotLocked();
         DebugLog.log("PRECISE", "parsed via " + lastSource
-                + " PD " + orDash(CACHE.get("pd_protocol"))
+                + " pd=" + orDash(CACHE.get("pd_protocol"))
                 + " charger " + orDash(CACHE.get("charger_live"))
                 + " cpu " + orDash(CACHE.get("cpu_temp"))
                 + " gpu " + orDash(CACHE.get("gpu")));

@@ -240,7 +240,7 @@ final class DebugLog {
               .append(" sinceMs=").append(
                       Math.max(0, System.currentTimeMillis()
                               - profileSinceMs))
-              .append(" (nested sections overlap)\n");
+              .append(" (nested sections overlap; profiled=calling-thread only, processCpu also includes render/GC/native threads)\n");
             for (Map.Entry<String, long[]> e : rows) {
                 long[] a = e.getValue();
                 double cpuMs = a[1] / 1000000.0;

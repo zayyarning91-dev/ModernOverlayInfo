@@ -901,8 +901,35 @@ final class Sessions {
         }
         return Math.min(sessionRate, 30.0);
     }
+    // Plug-in EMA (v1.10.21): PD negotiation swings 2W->59W->20W
+    // in the first seconds and time_full jumped 7h39m->21min.
+    // Smooth ONLY the ETA input during the first 30s of a plugged
+    // session; raw watts()/power labels stay honest/unsmoothed.
+    private static double emaWatts = Double.NaN;
+    private static long emaAtMs = 0, emaSessionStart = -1;
+    /** Pure EMA step, ~10s time constant. */
+    static double emaStep(double prev, double sample, long dtMs) {
+        if (Double.isNaN(prev) || dtMs <= 0) return sample;
+        double alpha = 1.0 - Math.exp(-dtMs / 10000.0);
+        return prev + alpha * (sample - prev);
+    }
+    private double smoothedPlugWatts(Battery b, double w) {
+        long start = store.getLong("sess_start_at", 0);
+        long now = System.currentTimeMillis();
+        if (!b.pluggedIn() || start <= 0 || now - start > 30000) {
+            emaWatts = Double.NaN; emaSessionStart = -1;
+            return w;
+        }
+        if (emaSessionStart != start || Double.isNaN(emaWatts)) {
+            emaWatts = w; emaAtMs = now; emaSessionStart = start;
+            return w;
+        }
+        emaWatts = emaStep(emaWatts, w, now - emaAtMs);
+        emaAtMs = now;
+        return emaWatts;
+    }
     double wattImpliedPctPerHour(Battery b) {
-        double w = Math.abs(b.watts());
+        double w = smoothedPlugWatts(b, Math.abs(b.watts()));
         double avg = avgWatts();
         if (Double.isNaN(w) || w < 0.1) w = avg;
         else if (avg > w) w = (w + avg) / 2.0;

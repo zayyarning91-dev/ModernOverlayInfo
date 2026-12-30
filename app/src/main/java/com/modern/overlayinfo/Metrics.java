@@ -27,6 +27,11 @@ final class Metrics {
     private final Map<String, Object[]> refreshCache = new HashMap<>();
     private Boolean refreshCachePlugged = null;
 
+    /** Fixed 1 decimal: trim dropped ".0" so -1W vs -1.8W
+     *  bounced the slot width (67<->46px). Pure/testable. */
+    static String powerText(double w) {
+        return String.format(java.util.Locale.US, "%.1fW", w);
+    }
     String value(String id, Battery b) {
         switch (id) {
             case "cpu_pct": return Battery.cpuPct();
@@ -45,7 +50,7 @@ final class Metrics {
             case "power": {
                 double w = powerSmoother.sample(b.watts(), b.pluggedIn(),
                         b.charging(), System.currentTimeMillis());
-                return Double.isNaN(w) ? "--W" : Battery.trim(w, 1) + "W";
+                return Double.isNaN(w) ? "--W" : powerText(w);
             }
             case "protocol": return b.genericProtocol();
             case "charger_type": return b.pluggedIn() ? b.plugName() : "Not plugged";

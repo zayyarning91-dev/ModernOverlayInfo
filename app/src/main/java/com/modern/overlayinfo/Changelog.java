@@ -9,8 +9,8 @@ import java.util.List;
 final class Changelog {
     /** Single version constant (manual build has no BuildConfig):
      *  build.sh VERSION_NAME must match this; the HTTP User-Agent
-     *  and Settings version derive from the same release. build.sh VERSION_CODE 92. */
-    static final String CURRENT_VERSION = "1.10.20-stable";
+     *  and Settings version derive from the same release. build.sh VERSION_CODE 93. */
+    static final String CURRENT_VERSION = "1.10.21-stable";
     static final class Entry {
         final String version;
         final String[] changes;
@@ -21,6 +21,10 @@ final class Changelog {
 
     static final Entry[] ENTRIES = {
         new Entry("v" + CURRENT_VERSION,
+            "Debug-log fixes: no more PD PD in precise log, background trim log says background (not foreground), duplicate weather conditions fetch guarded so concurrent callers fetch once",
+            "Full-time estimate smoothed during the first 30s of PD negotiation so it no longer jumps hours to minutes; power label always shows 1 decimal (-1.0W) so its width stays still",
+            "Show/hide animation geometry updates throttled to about 30fps (transform still every frame) to cut WindowManager churn; debug CPU profile now also covers layout and UI refresh/page builds"),
+        new Entry("v1.10.20-stable",
             "Broadcast news rolling is back in background: long headlines roll at about 15fps (66ms steps) instead of sitting ellipsized, for a small CPU cost; foreground rolling stays smooth and every other background animation stays off"),
         new Entry("v1.10.19-stable",
             "Weather rain fix: raining now requires actual rain/precipitation above 0mm when those fields are present -- a rain weather code alone no longer shows Light rain when nothing is falling (code only counts if mm data is missing)",

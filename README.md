@@ -1,6 +1,6 @@
 # ModernOverlayInfo
 
-Minimalist Android system-monitor overlay app (a better Cool Tool) for REDMAGIC 10 Air (NX779J), Android 16 / RedMagicOS 11, rooted, Shizuku supported. Pure Java, min SDK 26, target 35, package `com.modern.overlayinfo`. Current version: v1.10.20-stable (versionCode 92), 1264 tests.
+Minimalist Android system-monitor overlay app (a better Cool Tool) for REDMAGIC 10 Air (NX779J), Android 16 / RedMagicOS 11, rooted, Shizuku supported. Pure Java, min SDK 26, target 35, package `com.modern.overlayinfo`. Current version: v1.10.21-stable (versionCode 93), 1274 tests.
 
 Features: per-mode plain-text overlay labels (41), battery/Home statistics, charging notification, alerts, lyrics label, Broadcast Feed (news/weather/holidays/calendar/count days), root/Shizuku precise labels (PD PPS, charger live, FPS, GPU, temps), Debug page with per-function health + CPU profiling + .md export.
 

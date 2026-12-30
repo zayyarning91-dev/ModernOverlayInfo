@@ -749,6 +749,7 @@ public class OverlayService extends Service {
         ValueAnimator anim, valueAnim;
         String animType = null, valueAnimType = null;
         float valueFraction = 1f;
+        long lastAnimLayoutAt = 0;
         Runnable hold, autoRun;
         String previewType = null;
         String autoSig = null;
@@ -1556,6 +1557,11 @@ public class OverlayService extends Service {
         layoutXs = new int[cap];
     }
     private void layoutWindows() {
+        long[] layTok = DebugLog.profileStart();
+        try { layoutWindowsInner(); }
+        finally { DebugLog.profileEnd("layoutWindows", layTok); }
+    }
+    private void layoutWindowsInner() {
         if (windows.isEmpty()) return;
         Store.Mode m = store.currentMode();
         int shift = store.getBool("burn_in", false)
@@ -2072,8 +2078,17 @@ public class OverlayService extends Service {
         a.addUpdateListener(v -> {
             float f = TrafficAnimation.clampFraction((Float) v.getAnimatedValue());
             w.fraction = f;
-            applyShowHideTransform(w, type, f);
-            layoutWindows(); // only windows whose slot x/width changed move
+            applyShowHideTransform(w, type, f); // every frame: smooth
+            // Geometry (WindowManager IPC) throttled to ~30fps:
+            // network show/hide logged update=96 over 2 cycles at
+            // display rate. Neighbours still move smoothly at
+            // 33ms steps; end/cancel handlers lay out final state.
+            long nowMs = System.currentTimeMillis();
+            if (f <= 0f || f >= 1f
+                    || nowMs - w.lastAnimLayoutAt >= 33) {
+                w.lastAnimLayoutAt = nowMs;
+                layoutWindows();
+            }
         });
         a.addListener(new AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(Animator anim) {
