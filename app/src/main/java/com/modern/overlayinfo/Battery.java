@@ -87,7 +87,10 @@ final class Battery {
         if (Double.isNaN(v) || Double.isInfinite(v)) return "--";
         String s = String.format(Locale.US, "%." + decimals + "f", v);
         if (s.contains(".")) {
-            s = s.replaceAll("0+$", "").replaceAll("\\.$", "");
+            int end = s.length();
+            while (end > 0 && s.charAt(end - 1) == '0') end--;
+            if (end > 0 && s.charAt(end - 1) == '.') end--;
+            s = s.substring(0, end);
         }
         if ("-0".equals(s)) s = "0";
         return s;
@@ -151,10 +154,16 @@ final class Battery {
     static void resetNetworkDebounceForTest() {
         networkBelowSince = 0; networkShown = false;
     }
+    private static long lastTrafficCheckAt = 0;
     static double networkTotalBps() { network(false); return lastNetTotalBps; }
     static String network() { return network(false); }
     static String network(boolean combine) {
         long now = SystemClock.elapsedRealtime();
+        // One TrafficStats IPC per 900ms window, however many
+        // labels/rows ask inside it.
+        if (lastRx >= 0 && now - lastTrafficCheckAt < 900)
+            return combine ? lastNetCombined : lastNet;
+        lastTrafficCheckAt = now;
         long rx = TrafficStats.getTotalRxBytes(), tx = TrafficStats.getTotalTxBytes();
         if (rx < 0 || tx < 0) return combine ? lastNetCombined : lastNet;
         if (lastRx >= 0 && now - lastNetAt > 10000) { lastRx = rx; lastTx = tx; lastNetAt = now; lastNetTotalBps = 0; }

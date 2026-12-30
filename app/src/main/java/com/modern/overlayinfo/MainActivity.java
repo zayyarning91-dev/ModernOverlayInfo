@@ -142,13 +142,18 @@ public class MainActivity extends Activity {
     boolean foreground = false;
     long homeBuiltAt = 0;
     private final Shizuku.OnBinderReceivedListener binderReceived = () -> {
-        ShizukuHelper.sync(store); runOnUiThread(() -> { if (foreground) refreshShizukuUiInPlace(); });
+        ShizukuHelper.sync(store);
+        Precise.noteShizukuGranted(ShizukuHelper.granted());
+        runOnUiThread(() -> { if (foreground) refreshShizukuUiInPlace(); });
     };
     private final Shizuku.OnBinderDeadListener binderDead = () -> {
-        store.putBool("shizuku_granted", false); runOnUiThread(() -> { if (foreground) refreshShizukuUiInPlace(); });
+        store.putBool("shizuku_granted", false);
+        Precise.noteShizukuGranted(false);
+        runOnUiThread(() -> { if (foreground) refreshShizukuUiInPlace(); });
     };
     private final Shizuku.OnRequestPermissionResultListener permResult = (code, result) -> {
         ShizukuHelper.sync(store);
+        Precise.noteShizukuGranted(ShizukuHelper.granted());
         runOnUiThread(() -> {
             if (foreground) {
                 toast(result == PackageManager.PERMISSION_GRANTED ? "Shizuku granted" : "Shizuku not granted");
@@ -283,6 +288,8 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
+        ShizukuHelper.setInstalledChangeListener(
+                () -> { if (foreground) refreshShizukuUiInPlace(); });
         foreground = true;
         ResourceStats.setForeground(this, true);
         OverlayService.appForegroundChanged(true);
@@ -324,6 +331,7 @@ public class MainActivity extends Activity {
         handler.postDelayed(refresher, 2000);
     }
     @Override protected void onPause() {
+        ShizukuHelper.setInstalledChangeListener(null);
         Broadcast.cancelLocationUpdate();
         if (store != null) store.prefs
                 .unregisterOnSharedPreferenceChangeListener(

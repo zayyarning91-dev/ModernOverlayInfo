@@ -1668,16 +1668,23 @@ public class OverlayService extends Service {
             }
         });
     }
+    private static final java.util.Map<String, Typeface> FONT_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
     static Typeface fontFor(String font) {
         if (font == null) return Typeface.DEFAULT;
+        Typeface cached = FONT_CACHE.get(font);
+        if (cached != null) return cached;
+        Typeface tf;
         switch (font) {
-            case "Condensed": return Typeface.create("sans-serif-condensed", Typeface.NORMAL);
-            case "Mono": return Typeface.MONOSPACE;
-            case "Rounded": return Typeface.create("sans-serif-rounded", Typeface.NORMAL);
-            case "Serif": return Typeface.SERIF;
-            case "Bold": return Typeface.create("sans-serif", Typeface.BOLD);
-            default: return Typeface.DEFAULT;
+            case "Condensed": tf = Typeface.create("sans-serif-condensed", Typeface.NORMAL); break;
+            case "Mono": tf = Typeface.MONOSPACE; break;
+            case "Rounded": tf = Typeface.create("sans-serif-rounded", Typeface.NORMAL); break;
+            case "Serif": tf = Typeface.SERIF; break;
+            case "Bold": tf = Typeface.create("sans-serif", Typeface.BOLD); break;
+            default: tf = Typeface.DEFAULT; break;
         }
+        FONT_CACHE.put(font, tf);
+        return tf;
     }
     void applyModeStyle() {
         if (windows.isEmpty()) return;
@@ -2161,9 +2168,8 @@ public class OverlayService extends Service {
             // its first value, e.g. Power -9W while editor -0.6W).
             // Animation cooldown gates animation only, never text.
             boolean viewStale = !"lyrics".equals(id)
-                    && FlashFix.textNeedsApply(text,
-                            w.tv.getText() == null ? null
-                                    : w.tv.getText().toString());
+                    && !android.text.TextUtils.equals(
+                            text, w.tv.getText());
             if (changed || viewStale) {
                 w.lastText = text;
                 if ("lyrics".equals(id)) {
@@ -2177,8 +2183,7 @@ public class OverlayService extends Service {
                         DebugLog.log("OVERLAY", "text desync recovered "
                                 + id + " shown='" + w.tv.getText()
                                 + "' desired='" + text + "'");
-                    w.tv.setText(text);
-                    w.tv.invalidate();
+                    w.tv.setText(text); // setText invalidates itself
                     DebugLog.overlay(id, "text", "'" + text + "'");
                     // Measure AFTER setText; grow immediately,
                     // shrink only after 10s stable.
@@ -3201,26 +3206,30 @@ public class OverlayService extends Service {
     static final class OfflineDishDrawable
             extends android.graphics.drawable.Drawable {
         float phase = 0f; // 0..3, one wave lights per step
+        // Preallocated: draw() runs per animation frame.
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF dishRect = new RectF();
+        private final RectF waveRect = new RectF();
+        private final Path standPath = new Path();
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
             float w = b.width(), h = b.height();
             float cx = b.left + w * 0.42f, cy = b.top + h * 0.55f;
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeCap(Paint.Cap.ROUND);
             p.setStrokeWidth(Math.max(1.5f, w * 0.07f));
             p.setColor(Color.WHITE);
             // Dish crescent (open to upper right)
-            RectF dish = new RectF(cx - w * 0.34f, cy - h * 0.34f,
+            dishRect.set(cx - w * 0.34f, cy - h * 0.34f,
                     cx + w * 0.22f, cy + h * 0.30f);
-            c.drawArc(dish, 95, 185, false, p);
+            c.drawArc(dishRect, 95, 185, false, p);
             // Stand triangle
-            Path stand = new Path();
-            stand.moveTo(cx - w * 0.18f, cy + h * 0.20f);
-            stand.lineTo(cx - w * 0.34f, b.bottom - h * 0.04f);
-            stand.lineTo(cx + w * 0.02f, b.bottom - h * 0.04f);
-            stand.close();
-            c.drawPath(stand, p);
+            standPath.reset();
+            standPath.moveTo(cx - w * 0.18f, cy + h * 0.20f);
+            standPath.lineTo(cx - w * 0.34f, b.bottom - h * 0.04f);
+            standPath.lineTo(cx + w * 0.02f, b.bottom - h * 0.04f);
+            standPath.close();
+            c.drawPath(standPath, p);
             // Feed arm + centre dot
             float fx = cx + w * 0.16f, fy = cy - h * 0.20f;
             c.drawLine(cx - w * 0.05f, cy + h * 0.02f, fx, fy, p);
@@ -3234,8 +3243,8 @@ public class OverlayService extends Service {
                 int alpha = phase < 0 ? 220
                         : (int) (255 * Math.max(0.15f, 1f - d));
                 p.setColor(Color.argb(alpha, 255, 255, 255));
-                c.drawArc(new RectF(fx - r, fy - r, fx + r, fy + r),
-                        -82, 100, false, p);
+                waveRect.set(fx - r, fy - r, fx + r, fy + r);
+                c.drawArc(waveRect, -82, 100, false, p);
             }
             // Red slash over everything
             p.setColor(Color.rgb(235, 65, 85));

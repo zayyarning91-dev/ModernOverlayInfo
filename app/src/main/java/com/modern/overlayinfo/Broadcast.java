@@ -46,6 +46,21 @@ final class Broadcast {
     private Broadcast() {}
 
     static final String MASTER_KEY = "broadcast_on";
+    // Hoisted patterns (Phase 3).
+    private static final Pattern P_NAGER_OBJ =
+            Pattern.compile("\\{[^}]*\\}");
+    private static final Pattern P_COUNTIES = Pattern.compile(
+            "\"counties\"\\s*:\\s*\\[([^\\]]*)\\]");
+    private static final Pattern P_ICS_START = Pattern.compile(
+            "DTSTART[^:\\r\\n]*:(\\d{4})(\\d{2})(\\d{2})");
+    private static final Pattern P_ICS_SUMMARY = Pattern.compile(
+            "SUMMARY[^:\\r\\n]*:([^\\r\\n]+)");
+    private static final Pattern P_RSS_ITEM = Pattern.compile(
+            "<item>(.*?)</item>", Pattern.DOTALL);
+    private static final java.util.Map<String, Pattern> JSON_PATTERNS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, Pattern> XML_PATTERNS =
+            new java.util.concurrent.ConcurrentHashMap<>();
     static final int[] DURATIONS = {3, 5, 8, 10, 15};
     /** Transition animations (v1.10.1). Random picks a fresh
      *  concrete effect per item change; None = instant swap.
@@ -1395,8 +1410,10 @@ final class Broadcast {
     }
     static Double num(String json, String key) {
         if (json == null) return null;
-        Matcher m = Pattern.compile("\"" + Pattern.quote(key)
-                + "\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?)").matcher(json);
+        Matcher m = JSON_PATTERNS.computeIfAbsent("n:" + key, k ->
+                Pattern.compile("\"" + Pattern.quote(key)
+                + "\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?)"))
+                .matcher(json);
         // current block is after the units block; take the LAST
         // numeric match so units strings never win.
         Double v = null;
@@ -1544,7 +1561,7 @@ final class Broadcast {
         if (json == null || json.trim().isEmpty()
                 || !json.trim().startsWith("[")) return "";
         StringBuilder out = new StringBuilder();
-        Matcher objs = Pattern.compile("\\{[^}]*\\}").matcher(json);
+        Matcher objs = P_NAGER_OBJ.matcher(json);
         while (objs.find()) {
             String o = objs.group();
             String date = jsonStr(o, "date");
@@ -1559,8 +1576,7 @@ final class Broadcast {
                     || o.contains("\"global\": true");
             String subs = "*";
             if (!global) {
-                Matcher cm = Pattern.compile(
-                        "\"counties\"\\s*:\\s*\\[([^\\]]*)\\]").matcher(o);
+                Matcher cm = P_COUNTIES.matcher(o);
                 if (cm.find()) {
                     subs = cm.group(1).replace("\"", "")
                             .replace(" ", "");
@@ -1574,8 +1590,10 @@ final class Broadcast {
         return out.toString();
     }
     static String jsonStr(String json, String key) {
-        Matcher m = Pattern.compile("\"" + Pattern.quote(key)
-                + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(json);
+        Matcher m = JSON_PATTERNS.computeIfAbsent("s:" + key, k ->
+                Pattern.compile("\"" + Pattern.quote(key)
+                + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""))
+                .matcher(json);
         if (!m.find()) return "";
         return m.group(1).replace("\\\"", "\"")
                 .replace("\\/", "/").replace("\\\\", "\\");
@@ -1586,11 +1604,8 @@ final class Broadcast {
         StringBuilder out = new StringBuilder();
         Set<String> seen = new LinkedHashSet<>();
         for (String event : ics.split("BEGIN:VEVENT")) {
-            Matcher dm = Pattern.compile(
-                    "DTSTART[^:\\r\\n]*:(\\d{4})(\\d{2})(\\d{2})")
-                    .matcher(event);
-            Matcher sm = Pattern.compile(
-                    "SUMMARY[^:\\r\\n]*:([^\\r\\n]+)").matcher(event);
+            Matcher dm = P_ICS_START.matcher(event);
+            Matcher sm = P_ICS_SUMMARY.matcher(event);
             if (!dm.find() || !sm.find()) continue;
             int y = Integer.parseInt(dm.group(1));
             if (y != year) continue;
@@ -1913,8 +1928,7 @@ final class Broadcast {
     static List<Item> parseRssAll(String xml, int max) {
         List<Item> out = new ArrayList<>();
         if (xml == null) return out;
-        Matcher items = Pattern.compile(
-                "<item>(.*?)</item>", Pattern.DOTALL).matcher(xml);
+        Matcher items = P_RSS_ITEM.matcher(xml);
         while (items.find() && out.size() < max) {
             String body = items.group(1);
             String title = xmlTag(body, "title");
@@ -1945,8 +1959,9 @@ final class Broadcast {
         return 0;
     }
     static String xmlTag(String body, String tag) {
-        Matcher m = Pattern.compile("<" + tag + ">(.*?)</" + tag + ">",
-                Pattern.DOTALL).matcher(body);
+        Matcher m = XML_PATTERNS.computeIfAbsent(tag, t ->
+                Pattern.compile("<" + t + ">(.*?)</" + t + ">",
+                Pattern.DOTALL)).matcher(body);
         if (!m.find()) return "";
         String v = m.group(1).trim();
         if (v.startsWith("<![CDATA[") && v.endsWith("]]>"))

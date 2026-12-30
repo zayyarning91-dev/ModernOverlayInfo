@@ -198,8 +198,11 @@ final class Sessions {
         long span = Math.max(1, now - windowStart);
         return Math.max(0, hourEnd - cursor) / (double) span;
     }
+    private static final ThreadLocal<SimpleDateFormat> DAY_FMT =
+            ThreadLocal.withInitial(() ->
+                    new SimpleDateFormat("yyyy-MM-dd", Locale.US));
     static String dayKey(long t) {
-        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(t));
+        return DAY_FMT.get().format(new Date(t));
     }
     /** Trapezoid charge (mAh, signed) for an interval. Pure/testable. */
     static double integrateMah(double lastAmps, double amps, long dtMs) {

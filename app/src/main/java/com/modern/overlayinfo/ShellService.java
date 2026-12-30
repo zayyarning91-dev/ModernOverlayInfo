@@ -235,13 +235,15 @@ public class ShellService extends Binder {
     // filtered services, recent PD/charger logcat, power dumpsys.
     // Sanitized: no serial/imei/mac/address lines.
     private static final String DEEP =
-        "echo @@PSERR@@; ls -la /sys/class/power_supply 2>&1 | head -n 40; "
+        "moi_deadline=$(( $(date +%s) + 25 )); "
+        + "echo @@PSERR@@; ls -la /sys/class/power_supply 2>&1 | head -n 40; "
         + "ls -la /sys/class/typec 2>&1 | head -n 20; "
         + "ls /sys/class/usbpd 2>&1 | head -n 20; "
         // Per-node listing + every known/pattern key cat individually
         // WITH errors (glob cat hid which node/key is blocked/missing).
         + "echo @@NODES@@; "
         + "for d in /sys/class/power_supply/* /sys/class/usbpd/* /sys/class/qcom-battery/*; do "
+        + "[ $(date +%s) -gt $moi_deadline ] && break; "
         + "[ -e \"$d\" ] || continue; n=${d##*/}; "
         + "case \"$d\" in */usbpd/*) n=\"usbpd-$n\";; */qcom-battery/*) n=\"qcom-$n\";; esac; "
         + "echo \"NODE $n path=$d\"; r=$(readlink -f \"$d\" 2>&1); "
@@ -279,6 +281,7 @@ public class ShellService extends Binder {
         + "/sys/class/typec/*/partner /sys/class/typec/*/partner/identity "
         + "/sys/class/usbpd/* /sys/class/usbpd/*/identity "
         + "/sys/class/power_supply/*; do "
+        + "[ $(date +%s) -gt $moi_deadline ] && break; "
         + "[ -e \"$d\" ] || continue; "
         + "for k in manufacturer model_name product product_name vendor vendor_name vendor_id product_id vid pid "
         + "usb_power_delivery_revision pd_revision source_capabilities sink_capabilities pdos pdo apdo "

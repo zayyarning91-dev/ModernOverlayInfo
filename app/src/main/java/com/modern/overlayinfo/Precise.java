@@ -14,7 +14,105 @@ import rikka.shizuku.Shizuku;
  *  displayed (or a diagnostics test is tapped). Nothing is estimated:
  *  missing data stays empty and the label hides. */
 final class Precise {
+    // Hoisted patterns (Phase 3): compiled once, not per parse/line.
+    private static final java.util.regex.Pattern P_VENDOR_V =
+            java.util.regex.Pattern.compile(
+                "(?:vbus[_ ]?voltage|charger[_ ]?voltage[_ ]?now|input[_ ]?voltage[_ ]?now|vbusVoltage)\\s*[:=]\\s*([0-9]+(?:\\.[0-9]+)?)",
+                java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern P_VENDOR_A =
+            java.util.regex.Pattern.compile(
+                "(?:vbus[_ ]?current|charger[_ ]?current[_ ]?now|input[_ ]?current[_ ]?now|vbusCurrent)\\s*[:=]\\s*(-?[0-9]+(?:\\.[0-9]+)?)",
+                java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern P_ZTE_TIME =
+            java.util.regex.Pattern.compile(
+                "^(\\d{2})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2})");
+    private static final java.util.regex.Pattern P_ZTE_V =
+            java.util.regex.Pattern.compile("\\bV=(\\d+)\\s*mV");
+    private static final java.util.regex.Pattern P_ZTE_A =
+            java.util.regex.Pattern.compile("\\bC=(\\d+)\\s*mA");
+    private static final java.util.regex.Pattern P_PPS_APDO =
+            java.util.regex.Pattern.compile(
+            "(?i)(pps|apdo)[^\\n]{0,24}?(\\d+(?:\\.\\d+)?)\\s*(?:-|~|\\.\\.)\\s*(\\d+(?:\\.\\d+)?)\\s*v[^0-9\\n]{0,12}(\\d+(?:\\.\\d+)?)\\s*a");
+    private static final java.util.regex.Pattern P_FIXED_PDO =
+            java.util.regex.Pattern.compile(
+            "(?i)(?<![0-9.])(5|9|12|15|20)\\s*v[^0-9\\n]{0,12}([0-9]+(?:\\.[0-9]+)?)\\s*a");
+    private static final java.util.regex.Pattern P_QC =
+            java.util.regex.Pattern.compile(
+                "(?i)\\bQC\\s*([0-9]+(?:\\.[0-9]+)?\\+?|quick charge\\s*[0-9.]+\\+?)");
+    private static final java.util.regex.Pattern P_ADAPTER_NAME =
+            java.util.regex.Pattern.compile(
+                    "(?i)(?:manufacturer|vendor_name|product_name|model_name|product)\\s*[:=]\\s*(.+)");
+    private static final java.util.regex.Pattern P_ADAPTER_ID =
+            java.util.regex.Pattern.compile(
+                    "(?i)(?:vid|vendor_id|vendor)\\s*[:=]\\s*(0x[0-9a-f]+|[0-9a-f]{4})[^\\n]*?(?:pid|product_id|product)\\s*[:=]\\s*(0x[0-9a-f]+|[0-9a-f]{4})");
+    private static final java.util.Map<String, java.util.regex.Pattern>
+            PROTO_PATTERNS = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<String, String> CACHE = new HashMap<>();
+    // Immutable snapshots for lock-free value() (Phase 3): the
+    // main thread never holds Precise.class lock or does Binder
+    // IPC per label per tick.
+    private static volatile Map<String, String> snapshot =
+            java.util.Collections.emptyMap();
+    private static volatile Map<String, String> lastGoodSnapshot =
+            java.util.Collections.emptyMap();
+    private static volatile long[] snapCatOkAt = new long[4]; // CAT_COUNT
+    private static volatile long[] snapCatGoodAt = new long[4]; // CAT_COUNT
+    private static volatile long snapLastOk = 0, snapLastGoodAt = 0;
+    private static volatile boolean cachedRootUsable = false;
+    private static volatile boolean cachedShizukuGranted = false;
+    private static volatile long accessCacheAt = 0;
+    private static final java.util.concurrent.atomic.AtomicBoolean
+            accessRefreshing =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    /** Publish CACHE/LAST_GOOD/timestamps as immutable snapshots.
+     *  Caller holds Precise.class lock (or is in a synchronized
+     *  method). */
+    private static void publishSnapshotLocked() {
+        snapshot = java.util.Collections.unmodifiableMap(
+                new HashMap<>(CACHE));
+        lastGoodSnapshot = java.util.Collections.unmodifiableMap(
+                new HashMap<>(LAST_GOOD));
+        snapCatOkAt = catOkAt.clone();
+        snapCatGoodAt = catGoodAt.clone();
+        snapLastOk = lastOk; snapLastGoodAt = lastGoodAt;
+    }
+    static void noteRootUsable(boolean usable) {
+        cachedRootUsable = usable;
+        accessCacheAt = System.currentTimeMillis();
+    }
+    static void noteShizukuGranted(boolean granted) {
+        cachedShizukuGranted = granted;
+        accessCacheAt = System.currentTimeMillis();
+    }
+    /** Throttled background refresh of cached access flags. */
+    private static void refreshAccessCacheAsync() {
+        long now = System.currentTimeMillis();
+        if (now - accessCacheAt < 5000) return;
+        if (!accessRefreshing.compareAndSet(false, true)) return;
+        if (!Exec.io(() -> {
+            try {
+                cachedRootUsable =
+                        RootHelper.usableFromPrefs(ctxRef);
+                cachedShizukuGranted =
+                        masterEnabled && ShizukuHelper.granted();
+                accessCacheAt = System.currentTimeMillis();
+                Runnable r = onUpdate;
+                if (r != null) r.run();
+            } finally { accessRefreshing.set(false); }
+        })) accessRefreshing.set(false);
+    }
+    /** Pure: mask bits whose category produced at least one
+     *  fresh key in this parse (retained/hysteresis values do
+     *  not count). */
+    static int parsedMaskFor(Map<String, String> fresh, int mask) {
+        int out = 0;
+        if (fresh == null) return 0;
+        for (String k : fresh.keySet()) {
+            int m = maskFor(java.util.Collections.singleton(k));
+            out |= (m & mask);
+        }
+        return out;
+    }
     // Flashing hysteresis (v1.6.1): last good values survive transient
     // fetch failure / one missing parse / trim, up to 60s, instead of
     // precise labels hide->show flashing every fetch cycle.
@@ -55,9 +153,9 @@ final class Precise {
     // re-read every charger cycle. Hottest counts as thermal.
     static final int CAT_CHARGER = 0, CAT_THERMAL = 1, CAT_GPU = 2,
             CAT_FPS = 3, CAT_COUNT = 4;
-    private static final long[] catAttemptAt = new long[CAT_COUNT];
-    private static final long[] catOkAt = new long[CAT_COUNT];
-    private static final long[] catGoodAt = new long[CAT_COUNT];
+    private static final long[] catAttemptAt = new long[4]; // CAT_COUNT
+    private static final long[] catOkAt = new long[4]; // CAT_COUNT
+    private static final long[] catGoodAt = new long[4]; // CAT_COUNT
     private static String fetchingSource = ""; // Root | Shizuku
     private static int bindGen = 0, pendingGen = 0, rootUiGen = 0;
     private static Shizuku.UserServiceArgs boundArgs;
@@ -210,7 +308,7 @@ final class Precise {
             unbindShizuku("disabled");
             if (!RootHelper.usableFromPrefs(ctxRef))
                 synchronized (Precise.class) {
-                    CACHE.clear(); lastOk = 0; diag = "Shizuku off"; lastReport = ""; pdSource = ""; chargerLiveSource = "";
+                    CACHE.clear(); LAST_GOOD.clear(); lastOk = 0; publishSnapshotLocked(); diag = "Shizuku off"; lastReport = ""; pdSource = ""; chargerLiveSource = "";
                     deepState = "idle"; deepError = ""; deepTail = ""; queuedDeep = false; queuedRoot = false;
                 }
         }
@@ -313,19 +411,25 @@ final class Precise {
         };
     }
 
-    static synchronized String value(String id) {
-        boolean ok = RootHelper.usableFromPrefs(ctxRef)
-                || (masterEnabled && ShizukuHelper.granted());
+    /** Lock-free, no Binder IPC: reads immutable snapshots and
+     *  cached access flags (refreshed throttled in background,
+     *  on root record, and on Shizuku binder/permission events). */
+    static String value(String id) {
+        refreshAccessCacheAsync();
+        boolean ok = cachedRootUsable
+                || (masterEnabled && cachedShizukuGranted);
         if (!ok) return "";
         long now = System.currentTimeMillis();
         int cat = categoryOfLabel(id);
-        long okAt = cat >= 0 && catOkAt[cat] > 0 ? catOkAt[cat] : lastOk;
-        long goodAt = cat >= 0 && catGoodAt[cat] > 0
-                ? catGoodAt[cat] : lastGoodAt;
-        String v = CACHE.get(id);
+        long[] okAts = snapCatOkAt, goodAts = snapCatGoodAt;
+        long okAt = cat >= 0 && cat < okAts.length && okAts[cat] > 0
+                ? okAts[cat] : snapLastOk;
+        long goodAt = cat >= 0 && cat < goodAts.length
+                && goodAts[cat] > 0 ? goodAts[cat] : snapLastGoodAt;
+        String v = snapshot.get(id);
         if (v != null && !v.isEmpty() && now - okAt <= HYSTERESIS_MS) return v;
         // Transient failure/missing: keep last good briefly, never flash.
-        String g = LAST_GOOD.get(id);
+        String g = lastGoodSnapshot.get(id);
         if (g != null && !g.isEmpty() && now - goodAt <= HYSTERESIS_MS) return g;
         return "";
     }
@@ -333,7 +437,7 @@ final class Precise {
         return String.join(",", zonePaths);
     }
     static synchronized Map<String,String> snapshotForTest() { return new HashMap<>(CACHE); }
-    static synchronized String pd() { return value("pd_protocol"); }
+    static String pd() { return value("pd_protocol"); }
     static synchronized String diagnostics(Store store) {
         if (store != null && !available(store)
                 && !store.shizukuEnabled() && !store.rootEnabled())
@@ -755,7 +859,7 @@ final class Precise {
                 fetchingSource = "";
                 if (!masterEnabled && !RootHelper.usableFromPrefs(ctxRef)) {
                     // switched OFF mid-fetch: drop Shizuku result
-                    CACHE.clear(); lastOk = 0; diag = "Shizuku off"; lastReport = ""; pdSource = ""; chargerLiveSource = "";
+                    CACHE.clear(); LAST_GOOD.clear(); lastOk = 0; publishSnapshotLocked(); diag = "Shizuku off"; lastReport = ""; pdSource = ""; chargerLiveSource = "";
                     deepState = "idle"; deepError = ""; deepTail = ""; queuedDeep = false;
                 } else if (raw != null && (raw.contains("@@END@@")
                         || (deep && (raw.contains("@@PSERR@@")
@@ -842,7 +946,7 @@ final class Precise {
         } catch (Throwable ignored) {}
         if (!masterEnabled) unbindShizuku("disabled at init");
         if (!masterEnabled && !RootHelper.usableFromPrefs(ctxRef))
-            synchronized (Precise.class) { CACHE.clear(); lastOk = 0; }
+            synchronized (Precise.class) { CACHE.clear(); LAST_GOOD.clear(); lastOk = 0; publishSnapshotLocked(); }
     }
     private static String orDash(String s) { return s == null || s.isEmpty() ? "—" : s; }
 
@@ -1042,6 +1146,11 @@ final class Precise {
         if ((mask & ShellService.NEED_THERMAL) != 0) parseThermal(zones);
         if ((mask & ShellService.NEED_GPU) != 0) parseGpu(gpuLine);
         if ((mask & ShellService.NEED_FPS) != 0) parseFrames(frames);
+        // Fresh keys from THIS parse only (before hysteresis
+        // merge re-adds retained values): only these categories
+        // become fresh.
+        int parsedMask = parsedMaskFor(
+                new HashMap<>(CACHE), mask);
         // Hysteresis merge: a precise value missing in ONE parse (node
         // read raced, dumpsys hiccup) keeps its previous value; missing
         // twice in a row drops it. Prevents hide/show flashing.
@@ -1080,11 +1189,21 @@ final class Precise {
                 MISS.remove(k);
         if (!CACHE.isEmpty()) {
             LAST_GOOD.clear(); LAST_GOOD.putAll(CACHE);
-            lastGoodAt = System.currentTimeMillis();
-            // Only categories fetched in this parse become fresh;
-            // retained categories keep their own timestamps.
-            markOkLocked(mask, lastGoodAt);
+            if (parsedMask != 0) {
+                lastGoodAt = System.currentTimeMillis();
+                // Only categories that actually produced fresh
+                // keys become fresh; failed/retained categories
+                // keep their own timestamps.
+                markOkLocked(parsedMask, lastGoodAt);
+            }
         }
+        // Parse runs off-main: refresh cached access flags here
+        // so value() never does IPC on the main thread.
+        cachedRootUsable = RootHelper.usableFromPrefs(ctxRef);
+        cachedShizukuGranted = masterEnabled
+                && ShizukuHelper.granted();
+        accessCacheAt = System.currentTimeMillis();
+        publishSnapshotLocked();
         DebugLog.log("PRECISE", "parsed via " + lastSource
                 + " PD " + orDash(CACHE.get("pd_protocol"))
                 + " charger " + orDash(CACHE.get("charger_live"))
@@ -1282,14 +1401,10 @@ final class Precise {
             String low = line.toLowerCase(Locale.US);
             if (low.contains("max") || low.contains("contract")
                     || low.contains("limit")) continue;
-            java.util.regex.Matcher mv = java.util.regex.Pattern.compile(
-                "(?:vbus[_ ]?voltage|charger[_ ]?voltage[_ ]?now|input[_ ]?voltage[_ ]?now|vbusVoltage)\\s*[:=]\\s*([0-9]+(?:\\.[0-9]+)?)",
-                java.util.regex.Pattern.CASE_INSENSITIVE).matcher(line);
+            java.util.regex.Matcher mv = P_VENDOR_V.matcher(line);
             if (mv.find()) { double x = scaleV(Double.parseDouble(mv.group(1)));
                 if (validV(x)) v = x; }
-            java.util.regex.Matcher ma = java.util.regex.Pattern.compile(
-                "(?:vbus[_ ]?current|charger[_ ]?current[_ ]?now|input[_ ]?current[_ ]?now|vbusCurrent)\\s*[:=]\\s*(-?[0-9]+(?:\\.[0-9]+)?)",
-                java.util.regex.Pattern.CASE_INSENSITIVE).matcher(line);
+            java.util.regex.Matcher ma = P_VENDOR_A.matcher(line);
             if (ma.find()) { double x = scaleA(Double.parseDouble(ma.group(1)));
                 if (validA(x)) a = x; }
         }
@@ -1305,12 +1420,9 @@ final class Precise {
         cal.setTimeInMillis(nowMs);
         for (String line : text.split("\n")) {
             if (!line.contains("ZTE_USB")) continue;
-            java.util.regex.Matcher mt = java.util.regex.Pattern.compile(
-                "^(\\d{2})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2})").matcher(line);
-            java.util.regex.Matcher mv = java.util.regex.Pattern.compile(
-                "\\bV=(\\d+)\\s*mV").matcher(line);
-            java.util.regex.Matcher ma = java.util.regex.Pattern.compile(
-                "\\bC=(\\d+)\\s*mA").matcher(line);
+            java.util.regex.Matcher mt = P_ZTE_TIME.matcher(line);
+            java.util.regex.Matcher mv = P_ZTE_V.matcher(line);
+            java.util.regex.Matcher ma = P_ZTE_A.matcher(line);
             if (!mt.find() || !mv.find() || !ma.find()) continue;
             java.util.Calendar lc = (java.util.Calendar) cal.clone();
             lc.set(java.util.Calendar.MONTH, Integer.parseInt(mt.group(1)) - 1);
@@ -1357,17 +1469,13 @@ final class Precise {
     static String parsePdos(String text) {
         if (text == null) return "";
         java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
-            "(?i)(pps|apdo)[^\\n]{0,24}?(\\d+(?:\\.\\d+)?)\\s*(?:-|~|\\.\\.)\\s*(\\d+(?:\\.\\d+)?)\\s*v[^0-9\\n]{0,12}(\\d+(?:\\.\\d+)?)\\s*a")
-            .matcher(text);
+        java.util.regex.Matcher m = P_PPS_APDO.matcher(text);
         while (m.find() && out.size() < 8) {
             double hi = Double.parseDouble(m.group(3)), a = Double.parseDouble(m.group(4));
             out.add("PPS APDO " + m.group(2) + "-" + m.group(3) + "V " + m.group(4)
                     + "A \u00b7 " + Battery.trim(hi * a, 0) + "W");
         }
-        m = java.util.regex.Pattern.compile(
-            "(?i)(?<![0-9.])(5|9|12|15|20)\\s*v[^0-9\\n]{0,12}([0-9]+(?:\\.[0-9]+)?)\\s*a")
-            .matcher(text);
+        m = P_FIXED_PDO.matcher(text);
         while (m.find() && out.size() < 8) {
             double v = Double.parseDouble(m.group(1)), a = Double.parseDouble(m.group(2));
             out.add("Fixed PDO " + m.group(1) + "V " + m.group(2) + "A \u00b7 "
@@ -1389,15 +1497,14 @@ final class Precise {
             for (String part : pdos.split(" \u00b7 (?=Fixed PDO|PPS APDO)"))
                 out.add(part.trim());
         if (text != null) {
-            java.util.regex.Matcher q = java.util.regex.Pattern.compile(
-                "(?i)\\bQC\\s*([0-9]+(?:\\.[0-9]+)?\\+?|quick charge\\s*[0-9.]+\\+?)")
-                .matcher(text);
+            java.util.regex.Matcher q = P_QC.matcher(text);
             while (q.find() && out.size() < 12)
                 out.add("QC" + q.group(1).replaceAll("(?i)quick charge\\s*", "").trim());
             for (String name : new String[]{"SuperVOOC", "VOOC", "Warp Charge",
                     "Dash Charge", "TurboPower", "SCP", "FCP", "AFC", "PE+"}) {
-                if (java.util.regex.Pattern.compile("(?i)\\b"
-                        + java.util.regex.Pattern.quote(name) + "\\b")
+                if (PROTO_PATTERNS.computeIfAbsent(name, n ->
+                        java.util.regex.Pattern.compile("(?i)\\b"
+                        + java.util.regex.Pattern.quote(n) + "\\b"))
                         .matcher(text).find() && out.size() < 12) out.add(name);
             }
         }
@@ -1631,15 +1738,13 @@ final class Precise {
         if (adapterDeep != null && !adapterDeep.isEmpty()) {
             for (String line : adapterDeep.split("\n")) {
                 String low = line.toLowerCase(Locale.US);
-                java.util.regex.Matcher mm = java.util.regex.Pattern.compile(
-                    "(?i)(?:manufacturer|vendor_name|product_name|model_name|product)\\s*[:=]\\s*(.+)").matcher(line);
+                java.util.regex.Matcher mm = P_ADAPTER_NAME.matcher(line);
                 if (adapterName.isEmpty() && mm.find()
                         && !low.contains("battery")) {
                     String n = cleanAdapterName(mm.group(1));
                     if (!n.isEmpty()) { adapterName = n; adapterSrc = "typec/usbpd identity"; }
                 }
-                java.util.regex.Matcher idm = java.util.regex.Pattern.compile(
-                    "(?i)(?:vid|vendor_id|vendor)\\s*[:=]\\s*(0x[0-9a-f]+|[0-9a-f]{4})[^\\n]*?(?:pid|product_id|product)\\s*[:=]\\s*(0x[0-9a-f]+|[0-9a-f]{4})").matcher(line);
+                java.util.regex.Matcher idm = P_ADAPTER_ID.matcher(line);
                 if (adapterId.isEmpty() && idm.find()) {
                     adapterId = adapterIdText(idm.group(1), idm.group(2));
                     if (!adapterId.isEmpty()) adapterSrc = "PD identity VID:PID";

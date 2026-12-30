@@ -97,7 +97,7 @@ final class ResourceStats {
     static synchronized void setForeground(Context ctx, boolean fg) {
         init(ctx);
         if (fg == foreground && initialized) {
-            // still refresh the saved wall stamp
+            persist(ctx); return; // no fake flip / double fold
         }
         long now = elapsed();
         long span = Math.max(0, now - stateSinceElapsed);
@@ -116,12 +116,13 @@ final class ResourceStats {
             long[] f = foldSpan(fgCpuMs, fgSpanMs, fgPhoneUsedUah,
                     cpuDelta, span, usedDelta);
             fgCpuMs = f[0]; fgSpanMs = f[1]; fgPhoneUsedUah = f[2];
-            if (!chargeKnown) fgPhoneKnown = false;
+            // Transient unknown charge: skip that span's delta
+            // (usedDelta=0) instead of latching unknown forever.
         } else {
             long[] f = foldSpan(bgCpuMs, bgSpanMs, bgPhoneUsedUah,
                     cpuDelta, span, usedDelta);
             bgCpuMs = f[0]; bgSpanMs = f[1]; bgPhoneUsedUah = f[2];
-            if (!chargeKnown) bgPhoneKnown = false;
+            // Transient unknown: skip delta, do not latch.
         }
         foreground = fg;
         stateSinceElapsed = now;

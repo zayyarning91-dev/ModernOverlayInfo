@@ -134,6 +134,7 @@ final class RootHelper {
             if (clearsLastOk(r.status)) ed.remove("root_last_ok");
         }
         ed.commit();
+        Precise.noteRootUsable(usable(store));
         if (!d[0].equals(prev) || granted != prevGranted
                 || TRANSIENT.equals(r.status))
             DebugLog.log("ROOT", "state " + prev + "->" + d[0]

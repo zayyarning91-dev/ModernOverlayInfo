@@ -61,10 +61,18 @@ final class DebugLog {
         if (handler == null) handler = new Handler(Looper.getMainLooper());
         if (!initialized) {
             initialized = true;
-            loadFile();
             installCrashHandler();
-            log("SYSTEM", "debug log init enabled=" + enabled
-                    + " events=" + size());
+            // File load off the main thread; loaded lines are
+            // merged before any events logged meanwhile.
+            if (!Exec.disk(() -> {
+                loadFile();
+                log("SYSTEM", "debug log init enabled=" + enabled
+                        + " events=" + size());
+            })) {
+                loadFile();
+                log("SYSTEM", "debug log init enabled=" + enabled
+                        + " events=" + size());
+            }
         }
     }
     static boolean enabled() { return enabled; }
@@ -97,19 +105,27 @@ final class DebugLog {
      *  tokens. Pure/testable. Song titles/artists are redacted by
      *  Lyrics before recordAttempt reaches here; this is the
      *  defence-in-depth layer for every category. */
+    private static final java.util.regex.Pattern P_BEARER =
+            java.util.regex.Pattern.compile(
+                    "(?i)\\bBearer\\s+[^\\s,;]+");
+    private static final java.util.regex.Pattern P_SECRET_KV =
+            java.util.regex.Pattern.compile(
+                    "(?i)(x-api-key|api[_-]?key|access[_-]?token"
+                    + "|refresh[_-]?token|auth[_-]?token|token|apikey"
+                    + "|authorization|password|secret)"
+                    + "(\\s*[:=]\\s*)([^\\s&,;]+)");
+    private static final java.util.regex.Pattern P_URL_QUERY =
+            java.util.regex.Pattern.compile(
+                    "(?i)(https?://[^\\s?]+)\\?[^\\s]*");
+    private static final java.util.regex.Pattern P_LONG_DIGITS =
+            java.util.regex.Pattern.compile("\\d{10,}");
     static String redactSecrets(String line) {
         if (line == null) return "";
-        String r = line;
-        r = r.replaceAll("(?i)\\bBearer\\s+[^\\s,;]+",
-                "Bearer [redacted]");
-        r = r.replaceAll("(?i)(x-api-key|api[_-]?key|access[_-]?token"
-                + "|refresh[_-]?token|auth[_-]?token|token|apikey"
-                + "|authorization|password|secret)"
-                + "(\\s*[:=]\\s*)([^\\s&,;]+)",
-                "$1$2[redacted]");
+        String r = P_BEARER.matcher(line)
+                .replaceAll("Bearer [redacted]");
+        r = P_SECRET_KV.matcher(r).replaceAll("$1$2[redacted]");
         // URL query carrying lyric text / keys: drop the whole query.
-        r = r.replaceAll("(?i)(https?://[^\\s?]+)\\?[^\\s]*",
-                "$1?[redacted]");
+        r = P_URL_QUERY.matcher(r).replaceAll("$1?[redacted]");
         return r;
     }
     static String sanitize(String s) {
@@ -122,7 +138,7 @@ final class DebugLog {
                     || low.contains("id_header") || low.contains("vdo")) continue;
             line = redactSecrets(line);
             // Mask long digit runs (ids) but keep short readings.
-            line = line.replaceAll("\\d{10,}", "\u2026");
+            line = P_LONG_DIGITS.matcher(line).replaceAll("\u2026");
             if (out.length() > 0) out.append(" | ");
             out.append(line.trim());
         }
@@ -149,8 +165,9 @@ final class DebugLog {
     private static void addLocked(String cat, String msg) {
         long[] f = FN.get(cat); if (f == null) { f = new long[3]; FN.put(cat, f); }
         f[0]++; if ("ERROR".equals(cat)) f[1]++; f[2] = System.currentTimeMillis();
-        FN_LAST.put(cat, sanitize(msg));
-        String line = stamp(System.currentTimeMillis()) + " " + cat + " " + sanitize(msg);
+        String clean = sanitize(msg);
+        FN_LAST.put(cat, clean);
+        String line = stamp(System.currentTimeMillis()) + " " + cat + " " + clean;
         EVENTS.addLast(line); CATS.addLast(cat);
         while (EVENTS.size() > MAX_EVENTS) { EVENTS.pollFirst(); CATS.pollFirst(); }
         dirty++;
@@ -424,10 +441,11 @@ final class DebugLog {
         handler.postDelayed(flushRun, dirty >= 20 ? 250 : 3000);
     }
     private static final Runnable flushRun = () -> flush();
-    static void flush() {
+    static void flush() { flush(false); }
+    static void flush(boolean force) {
         List<String> lines;
         synchronized (LOCK) {
-            if (dirty == 0 && initialized) { /* still allow explicit flush */ }
+            if (dirty == 0 && !force) return; // nothing to write
             lines = new ArrayList<>(EVENTS); dirty = 0;
         }
         File f = file();
@@ -449,6 +467,11 @@ final class DebugLog {
             List<String> all = new ArrayList<>();
             while ((line = r.readLine()) != null) if (!line.trim().isEmpty()) all.add(line);
             synchronized (LOCK) {
+                // Loaded (older) lines go BEFORE events logged
+                // while the async load was running.
+                List<String> curEvents = new ArrayList<>(EVENTS);
+                List<String> curCats = new ArrayList<>(CATS);
+                EVENTS.clear(); CATS.clear();
                 int from = Math.max(0, all.size() - MAX_EVENTS);
                 for (int i = from; i < all.size(); i++) {
                     String l = all.get(i);
@@ -459,6 +482,10 @@ final class DebugLog {
                         l = p[0] + " " + p[1] + " " + sanitize(p[2]);
                     EVENTS.addLast(l);
                     CATS.addLast(p.length >= 2 ? p[1] : "SYSTEM");
+                }
+                EVENTS.addAll(curEvents); CATS.addAll(curCats);
+                while (EVENTS.size() > MAX_EVENTS) {
+                    EVENTS.pollFirst(); CATS.pollFirst();
                 }
             }
         } catch (Throwable ignored) {}

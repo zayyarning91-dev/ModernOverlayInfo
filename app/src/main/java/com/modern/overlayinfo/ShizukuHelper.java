@@ -15,19 +15,38 @@ final class ShizukuHelper {
     // keeps it current. installedSync is for background callers
     // that need the real answer before showing a dialog.
     private static volatile boolean installedCache;
+    private static volatile boolean installedKnown;
     private static volatile long installedAt;
+    private static volatile Runnable installedChangeListener;
+    static void setInstalledChangeListener(Runnable r) {
+        installedChangeListener = r;
+    }
     private static final java.util.concurrent.atomic.AtomicBoolean
             installedBusy =
             new java.util.concurrent.atomic.AtomicBoolean();
     static boolean installed(Context c) {
         long now = System.currentTimeMillis();
-        if (now - installedAt >= 30000
-                && installedBusy.compareAndSet(false, true)) {
-            installedAt = now;
+        // Throttle only after the first result lands: advancing
+        // installedAt before completion made the first call
+        // report a stale "Not installed" for 30s.
+        boolean due = !installedKnown
+                || now - installedAt >= 30000;
+        if (due && installedBusy.compareAndSet(false, true)) {
             final Context app = c.getApplicationContext();
             if (!Exec.io(() -> {
-                try { installedCache = installedSync(app); }
-                finally { installedBusy.set(false); }
+                try {
+                    boolean v = installedSync(app);
+                    boolean changed = !installedKnown
+                            || v != installedCache;
+                    installedCache = v;
+                    installedKnown = true;
+                    installedAt = System.currentTimeMillis();
+                    Runnable r = installedChangeListener;
+                    if (changed && r != null)
+                        new android.os.Handler(
+                                android.os.Looper.getMainLooper())
+                                .post(r);
+                } finally { installedBusy.set(false); }
             })) installedBusy.set(false);
         }
         return installedCache;

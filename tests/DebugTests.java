@@ -3485,6 +3485,40 @@ public class DebugTests {
                     &&precSrc.contains("\" (log)\"")
                     &&battSrc.contains("BATTERY_PLUGGED_DOCK")
                     &&battSrc.contains("voltageMv <= 0"));
+                // Phase 3 review fixes
+                ok("parsed mask fresh only",
+                    Precise.parsedMaskFor(
+                        java.util.Map.of("cpu_temp","50"),
+                        ShellService.NEED_ALL)
+                        ==ShellService.NEED_THERMAL
+                    &&Precise.parsedMaskFor(
+                        java.util.Map.of("pd_protocol","PD"),
+                        ShellService.NEED_THERMAL)==0
+                    &&Precise.parsedMaskFor(null,
+                        ShellService.NEED_ALL)==0);
+                eq("trim loop 10.50",Battery.trim(10.50,2),"10.5");
+                eq("trim loop 10.00",Battery.trim(10.00,2),"10");
+                ok("daykey threadlocal",
+                    Sessions.dayKey(0).length()==10);
+                String resSrc=java.nio.file.Files.readString(
+                    java.nio.file.Path.of("app/src/main/java/com/modern/overlayinfo/ResourceStats.java"));
+                String shizSrc=java.nio.file.Files.readString(
+                    java.nio.file.Path.of("app/src/main/java/com/modern/overlayinfo/ShizukuHelper.java"));
+                String dbgSrc=java.nio.file.Files.readString(
+                    java.nio.file.Path.of("app/src/main/java/com/modern/overlayinfo/DebugLog.java"));
+                ok("phase3 wired",
+                    resSrc.contains("persist(ctx); return; // no fake flip")
+                    &&!resSrc.contains("fgPhoneKnown = false")
+                    &&shizSrc.contains("installedKnown")
+                    &&shizSrc.contains("installedChangeListener")
+                    &&dbgSrc.contains("P_SECRET_KV")
+                    &&dbgSrc.contains("if (dirty == 0 && !force) return;")
+                    &&svc.contains("FONT_CACHE")
+                    &&svc.contains("TextUtils.equals")
+                    &&svc.contains("standPath.reset()")
+                    &&precSrc.contains("parsedMaskFor")
+                    &&precSrc.contains("publishSnapshotLocked")
+                    &&precSrc.contains("cachedShizukuGranted"));
                 ok("bc schema no location export",
                     SettingsSchema.BY_KEY.containsKey("bc_keywords")
                     &&!SettingsSchema.BY_KEY.containsKey("bc_lat")
